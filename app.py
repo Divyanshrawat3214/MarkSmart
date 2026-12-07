@@ -629,6 +629,7 @@ def edit_student(enroll_no):
         )
         
         if success:
+            student_updated = True
             if 'email' in request.form:
                 with get_db() as conn:
                     cursor = conn.cursor()
@@ -644,7 +645,7 @@ def edit_student(enroll_no):
                         os.remove(failed_path)
             return jsonify({'status': 'error', 'message': message}), 400
     except Exception as e:
-        if photo_filename:
+        if photo_filename and not student_updated:
             try:
                 get_storage().delete_upload(photo_filename)
             except Exception:
