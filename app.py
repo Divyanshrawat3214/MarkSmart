@@ -515,151 +515,102 @@ def get_students():
 @main_bp.route('/api/students/add', methods=['POST'])
 @admin_required
 def add_student():
-    """Add new student"""
+    """Add a student after validating and temporarily staging the uploaded image."""
+    filename = None
+    stored = False
+    storage = None
     try:
         enroll_no = request.form.get('enroll_no', '').strip()
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
         email = request.form.get('email', '').strip().lower()
-        
-        if not enroll_no or not name or not class_name: 
+        if not enroll_no or not name or not class_name:
             return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
-        
         photo = request.files.get('photo')
-        if not photo: 
+        if not photo or not photo.filename:
             return jsonify({'status': 'error', 'message': 'Photo is required'}), 400
-        
         if not allowed_file(photo.filename):
             return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
-        
-        uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-        os.makedirs(uploads_dir, exist_ok=True)
-        
-        file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
-        random_id = uuid.uuid4().hex
-        filename = secure_filename(f"student_{enroll_no[:80]}_{random_id}{file_ext}")
-        photo_path = os.path.join(uploads_dir, filename)
-        photo.save(photo_path)
-        if not validate_image_file(photo_path):
-            os.remove(photo_path)
-            return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
-        
-        face_embedding = compute_face_embedding(photo_path)
-        if face_embedding is None:
-            if os.path.exists(photo_path):
-                os.remove(photo_path)
-            return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
-        
-        storage = get_storage()
-        if storage.is_remote:
-            storage.save_upload_path(photo_path, filename)
-            os.remove(photo_path)
-
-        success, message = StudentModel.add(
-            enroll_no=enroll_no,
-            name=name,
-            class_name=class_name,
-            photo_filename=filename,
-            face_embedding=face_embedding,
-            email=email or None,
-            metadata=metadata
-        )
-        
-        if success:
-            return jsonify({'status': 'success', 'message': message})
-        else:
-            if storage.is_remote:
+        extension = os.path.splitext(photo.filename)[1].lower()
+        filename = 'student_' + enroll_no[:80] + '_' + uuid.uuid4().hex + extension
+        filename = secure_filename(filename)
+        with tempfile.TemporaryDirectory(prefix='marksmart-photo-') as work_dir:
+            staged_path = os.path.join(work_dir, 'photo' + extension)
+            photo.save(staged_path)
+            if not validate_image_file(staged_path):
+                return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
+            face_embedding = compute_face_embedding(staged_path)
+            if face_embedding is None:
+                return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
+            storage = get_storage()
+            storage.save_upload_path(staged_path, filename)
+            stored = True
+            success, message = StudentModel.add(enroll_no=enroll_no, name=name, class_name=class_name, photo_filename=filename, face_embedding=face_embedding, email=email or None, metadata=metadata)
+            if not success:
                 storage.delete_upload(filename)
-            elif os.path.exists(photo_path):
-                os.remove(photo_path)
-            return jsonify({'status': 'error', 'message': message}), 400
+                stored = False
+                return jsonify({'status': 'error', 'message': message}), 400
+        return jsonify({'status': 'success', 'message': 'Student added successfully'})
     except Exception as e:
-        if 'filename' in locals():
+        if stored and storage and filename:
             try:
-                get_storage().delete_upload(filename)
+                storage.delete_upload(filename)
             except Exception:
-                pass
-        if 'photo_path' in locals() and os.path.isfile(photo_path):
-            os.remove(photo_path)
-        app.logger.error("Error adding student: %s", type(e).__name__)
+                app.logger.error('Unable to remove an unreferenced student upload')
+        app.logger.error('Error adding student: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to add student'}), 500
 
 @main_bp.route('/api/students/edit/<enroll_no>', methods=['POST'])
 @admin_required
 def edit_student(enroll_no):
-    """Edit student"""
+    """Update student details; stage replacement photos outside persistent storage."""
+    photo_filename = None
+    stored = False
+    student_updated = False
+    storage = None
     try:
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
         email = request.form.get('email', '').strip().lower()
-        
         face_embedding = None
-        photo_filename = None
-        
         photo = request.files.get('photo')
-        if photo and photo.filename and not allowed_file(photo.filename):
-            return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
-        if photo and photo.filename and allowed_file(photo.filename):
-            uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-            os.makedirs(uploads_dir, exist_ok=True)
-            
-            file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
-            random_id = uuid.uuid4().hex
-            filename = secure_filename(f"student_{enroll_no[:80]}_{random_id}{file_ext}")
-            photo_path = os.path.join(uploads_dir, filename)
-            photo.save(photo_path)
-            if not validate_image_file(photo_path):
-                os.remove(photo_path)
-                return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
-            photo_filename = filename
-            face_embedding = compute_face_embedding(photo_path)
-            if face_embedding is not None:
+        if photo and photo.filename:
+            if not allowed_file(photo.filename):
+                return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
+            extension = os.path.splitext(photo.filename)[1].lower()
+            photo_filename = secure_filename('student_' + enroll_no[:80] + '_' + uuid.uuid4().hex + extension)
+            with tempfile.TemporaryDirectory(prefix='marksmart-photo-edit-') as work_dir:
+                staged_path = os.path.join(work_dir, 'photo' + extension)
+                photo.save(staged_path)
+                if not validate_image_file(staged_path):
+                    return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
+                face_embedding = compute_face_embedding(staged_path)
+                if face_embedding is None:
+                    return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
                 storage = get_storage()
-                if storage.is_remote:
-                    storage.save_upload_path(photo_path, filename)
-                    os.remove(photo_path)
-            
-            if face_embedding is None:
-                if os.path.exists(photo_path):
-                    os.remove(photo_path)
-                return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
-        
-        success, message = StudentModel.update(
-            enroll_no=enroll_no,
-            name=name if name else None,
-            class_name=class_name if class_name else None,
-            photo_filename=photo_filename,
-            face_embedding=face_embedding,
-            metadata=metadata if metadata else None
-        )
-        
-        if success:
-            student_updated = True
-            if 'email' in request.form:
-                with get_db() as conn:
-                    cursor = conn.cursor()
-                    cursor.execute('UPDATE students SET email = ? WHERE enroll_no = ?', (email or None, enroll_no))
-            return jsonify({'status': 'success', 'message': message})
-        else:
-            if photo_filename:
-                if get_storage().is_remote:
-                    get_storage().delete_upload(photo_filename)
-                else:
-                    failed_path = os.path.join(config.UPLOADS_DIR, photo_filename)
-                    if os.path.isfile(failed_path):
-                        os.remove(failed_path)
+                storage.save_upload_path(staged_path, photo_filename)
+                stored = True
+        success, message = StudentModel.update(enroll_no=enroll_no, name=name if name else None, class_name=class_name if class_name else None, photo_filename=photo_filename, face_embedding=face_embedding, metadata=metadata if metadata else None)
+        if not success:
+            if stored and storage and photo_filename:
+                storage.delete_upload(photo_filename)
+                stored = False
             return jsonify({'status': 'error', 'message': message}), 400
+        student_updated = True
+        if 'email' in request.form:
+            with get_db() as conn:
+                cursor = conn.cursor()
+                cursor.execute('UPDATE students SET email = ? WHERE enroll_no = ?', (email or None, enroll_no))
+        return jsonify({'status': 'success', 'message': message})
     except Exception as e:
-        if photo_filename and not student_updated:
+        if stored and not student_updated and storage and photo_filename:
             try:
-                get_storage().delete_upload(photo_filename)
+                storage.delete_upload(photo_filename)
             except Exception:
-                pass
-        if 'photo_path' in locals() and os.path.isfile(photo_path):
-            os.remove(photo_path)
-        app.logger.error("Error editing student: %s", type(e).__name__)
+                app.logger.error('Unable to remove an unreferenced replacement photo')
+        app.logger.error('Error editing student: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to edit student'}), 500
 
 @main_bp.route('/api/students/delete/<enroll_no>', methods=['POST'])
