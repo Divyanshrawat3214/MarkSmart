@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 if config.PROXY_FIX_HOPS > 0:
     # Trust only the configured number of reverse-proxy hops. Set to 0 for direct VPS exposure.
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.PROXY_FIX_HOPS, x_proto=1, x_host=1)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.PROXY_FIX_HOPS, x_proto=config.PROXY_FIX_HOPS, x_host=config.PROXY_FIX_HOPS, x_port=config.PROXY_FIX_HOPS, x_prefix=config.PROXY_FIX_HOPS)
 
 @app.get('/healthz')
 def healthz():
