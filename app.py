@@ -127,7 +127,7 @@ def set_security_headers(response):
         response.headers['X-XSS-Protection'] = '1; mode=block'
         
         if config.SESSION_COOKIE_SECURE: 
-            response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; "
