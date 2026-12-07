@@ -16,6 +16,12 @@ class RuntimeSmokeTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()['status'], 'ok')
 
+    def test_https_redirect_uses_canonical_origin_not_host_header(self):
+        import config
+        response = self.client.get('/healthz', base_url='http://attacker.example')
+        self.assertEqual(response.status_code, 308)
+        self.assertTrue(response.headers['Location'].startswith(config.PUBLIC_BASE_URL + '/'))
+        self.assertNotIn('attacker.example', response.headers['Location'])
     def test_qr_token_round_trip(self):
         from app import generate_qr_token, verify_qr_token
         token = generate_qr_token()
