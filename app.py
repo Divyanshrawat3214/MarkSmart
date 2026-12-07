@@ -31,6 +31,7 @@ from database import get_db, init_database
 import re
 from urllib.parse import urlsplit
 from security import safe_archive_member
+from storage import get_storage
 import logging
 
 # Configure logging
@@ -253,12 +254,12 @@ def generate_qr():
             today = datetime.date.today().strftime('%Y-%m-%d')
             qr_filename = f"{today}_{secrets.token_hex(8)}.png"
             qr_path = os.path.join(qr_dir, qr_filename)
-            img.save(qr_path)
+            get_storage().save_qr_image(img, qr_filename)
             
             expiry_minutes = getattr(config, 'JWT_EXPIRY_MINUTES', 30)
             return jsonify({
                 'status': 'success',
-                'qr_url': f'/static/qr_codes/{qr_filename}',
+                'qr_url': f'/qr/{qr_filename}',
                 'token': token,
                 'expires_in': expiry_minutes * 60
             })
@@ -727,6 +728,10 @@ def bulk_upload_students():
                 final_path = os.path.join(uploads_dir, final_filename)
                 try:
                     shutil.copyfile(photo_path, final_path)
+                    storage = get_storage()
+                    if storage.is_remote:
+                        storage.save_upload_path(final_path, final_filename)
+                        os.remove(final_path)
                     success, message = StudentModel.add(
                         enroll_no=enroll_no, name=name, class_name=class_name,
                         photo_filename=final_filename, face_embedding=face_embedding, metadata=metadata
@@ -734,7 +739,9 @@ def bulk_upload_students():
                     if success:
                         success_count += 1
                     else:
-                        if os.path.exists(final_path):
+                        if storage.is_remote:
+                            storage.delete_upload(final_filename)
+                        elif os.path.exists(final_path):
                             os.remove(final_path)
                         errors.append(f'{enroll_no}: {message}')
                         error_count += 1
@@ -1300,6 +1307,27 @@ def chatbot_student_summary():
 app.register_blueprint(main_bp)
 
 # Serve uploaded files
+@app.route('/qr/<filename>')
+def qr_image(filename):
+    """Serve short-lived QR images from local or S3-compatible storage."""
+    try:
+        if not filename or secure_filename(filename) != filename:
+            return jsonify({'status': 'error', 'message': 'Not found'}), 404
+        storage = get_storage()
+        if storage.is_remote:
+            response = redirect(storage.qr_url(filename, expires=300), code=302)
+        else:
+            path = storage.qr_path(filename)
+            if not os.path.isfile(path):
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
+            response = send_file(path, mimetype='image/png', max_age=0)
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+    except Exception:
+        app.logger.warning("QR image retrieval failed")
+        return jsonify({'status': 'error', 'message': 'Not found'}), 404
+
 @app.route('/uploads/<filename>')
 @login_required
 def uploaded_file(filename):
@@ -1311,7 +1339,11 @@ def uploaded_file(filename):
         file_path = os.path.realpath(os.path.join(uploads_dir, filename))
         if os.path.commonpath([uploads_dir, file_path]) != uploads_dir or not os.path.isfile(file_path):
             return jsonify({'status': 'error', 'message': 'Not found'}), 404
-        response = send_file(file_path, conditional=True, max_age=0)
+        storage = get_storage()
+        if storage.is_remote:
+            response = send_file(io.BytesIO(storage.read_upload(filename)), mimetype='image/jpeg', max_age=0)
+        else:
+            response = send_file(file_path, conditional=True, max_age=0)
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
