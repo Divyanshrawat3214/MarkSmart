@@ -9,7 +9,7 @@ MarkSmart is a Python 3.11 Flask monolith using Jinja templates and static JavaS
 - SQLite and local media are stateful. The container root filesystem is ephemeral on several providers. Configure `DATA_DIR`, `UPLOADS_DIR`, `QR_DIR`, and `FACES_DIR` to persistent mounted paths.
 - Current SQLite/local-file storage is a **single-instance** architecture. Do not scale replicas against separate local volumes or share one SQLite file over network storage. Move to managed PostgreSQL and object storage before horizontal scaling.
 - Face recognition is CPU/memory intensive. Start with one Gunicorn worker and measure before increasing concurrency.
-- PostgreSQL and S3-compatible adapters are not implemented yet; this branch does not claim otherwise.
+- This branch now includes a PostgreSQL DB-API adapter and S3-compatible media backend. These adapters still require integration testing against the target provider before production cutover.
 - The exact Koyeb storage failure needs the deployment error/build log and instance metrics to identify conclusively. The source does write DB/uploads/QR/log data to filesystem paths.
 
 ## Platform compatibility
@@ -97,3 +97,58 @@ Do not deploy the current complete repository as a Vercel project. Vercel Functi
 ## Verification status
 
 Source files and platform documentation were inspected. No cloud deployment credentials, local checkout or Docker daemon were available in this environment. Therefore no live deploy, Docker build, package installation, or end-to-end runtime test is claimed.
+
+## Database backends and migration
+
+### SQLite (local development / single instance)
+- Leave `DATABASE_URL` unset.
+- SQLite is stored at `DATA_DIR/marksmart.db`; WAL and a 30-second busy timeout are enabled.
+- SQLite is a single-instance database. Do not mount one SQLite file into multiple app replicas or use it as a shared network database.
+
+### PostgreSQL (recommended for multi-instance production)
+- Set `DATABASE_URL=postgresql://...` using the provider's secret manager.
+- The application creates missing tables and indexes at startup; it does not drop existing tables or records.
+- Install/enable Redis and set `RATELIMIT_STORAGE_URI=rediss://...` for multiple replicas.
+- Set `ADMIN_USERNAMES` to a comma-separated allowlist of admin login usernames. Admin-only APIs deny access when the allowlist is empty.
+- PostgreSQL support is implemented through a compatibility adapter for the existing qmark SQL. It must pass the PostgreSQL CI job before being treated as verified.
+
+### Non-destructive SQLite to PostgreSQL migration
+
+1. Put the app in maintenance/read-only mode and stop writes.
+2. Create and verify a backup using `python backup_database.py`.
+3. Copy the SQLite database from its persistent volume to a secure migration host.
+4. Configure `DATABASE_URL` to the target PostgreSQL database.
+5. Run a source-count check: `python migrate_sqlite_to_postgres.py --source /secure/path/marksmart.db --dry-run`.
+6. Run the migration: `python migrate_sqlite_to_postgres.py --source /secure/path/marksmart.db`.
+7. Compare source row counts with destination row counts for users, students, attendance and feedback. Test face matching and attendance writes before reopening traffic.
+8. Keep the original SQLite database and pre-migration backup unchanged until sign-off. The migration uses conflict-skipping inserts and never deletes the source database.
+
+The script does not automatically switch the app back to SQLite or delete source records.
+
+## Media storage
+
+- Default: `STORAGE_BACKEND=local`; mount persistent storage for `UPLOADS_DIR` and `QR_DIR`.
+- Object storage: set `STORAGE_BACKEND=s3`, `S3_BUCKET`, and optionally `S3_REGION`, `S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`. Compatible services such as AWS S3 and Cloudflare R2 can be configured through the endpoint.
+- Keep the bucket private. The app serves student photos only after authentication; QR images use short-lived signed URLs when stored remotely.
+- Enable bucket versioning and provider-side backups/retention. Do not grant public read access to student images or biometric data.
+
+## Shared rate limiting
+
+- `memory://` is acceptable only for local development or a single process.
+- For multiple processes/replicas, configure a shared Redis-compatible URI using `RATELIMIT_STORAGE_URI`.
+- Redis is an external service; provision it separately and use TLS credentials in production.
+
+## Password reset email
+
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and `SMTP_USE_TLS`. Reset links are signed and expire after 30 minutes. If SMTP is not configured, password-reset emails are not sent and the password is not changed.
+
+## Backups and restore
+
+- Set `BACKUP_DIR` to a persistent, access-controlled location.
+- Run `python backup_database.py` on a schedule. SQLite uses the online backup API; PostgreSQL requires `pg_dump` installed in PATH. Local or S3 media is included in the archive.
+- Backups contain student records and biometric material. Encrypt archives at rest, restrict access, store an off-site copy, and test restores periodically.
+- For PostgreSQL restore, extract the `.dump` file and use `pg_restore --clean --if-exists` only against a separately prepared restore database. Do not run destructive restore commands against production without an approved recovery plan.
+
+## Configuration checklist
+
+Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` and `JWT_SECRET_KEY`, `ADMIN_USERNAMES`, and either a persistent local volume or external database/object storage. Configure SMTP for password resets and Redis for multi-instance rate limiting.
