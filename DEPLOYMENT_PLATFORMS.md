@@ -172,3 +172,8 @@ Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` an
 
 
 Email activation and reset links use `PUBLIC_BASE_URL` rather than the incoming HTTP Host header. Set it to the canonical HTTPS application origin (for example `https://attendance.example.com`) together with SMTP settings. If it is missing or not HTTPS, email activation/reset is disabled rather than generating an untrusted link.
+
+
+## Reverse proxy and rate-limit client identity
+
+`PROXY_FIX_HOPS` controls how many trusted reverse proxies Flask trusts for forwarded client IP, scheme and host headers. The production default is one hop for common managed-hosting ingress; verify the provider's actual proxy chain. Set `PROXY_FIX_HOPS=0` when exposing a VPS directly without a trusted reverse proxy. Incorrectly trusting forwarded headers can allow spoofed client IPs and weaken rate-limit accuracy.
