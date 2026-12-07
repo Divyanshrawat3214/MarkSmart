@@ -227,7 +227,11 @@ def forgot_password():
 
     if token:
         try:
-            email = serializer.loads(token, max_age=1800)
+            token_data = serializer.loads(token, max_age=1800)
+            email = token_data.get('email') if isinstance(token_data, dict) else None
+            token_password_hash = token_data.get('password_hash') if isinstance(token_data, dict) else None
+            if not email or not token_password_hash:
+                raise BadSignature('Invalid reset payload')
         except (BadSignature, SignatureExpired):
             flash("This password reset link is invalid or has expired. Request a new one.", "error")
             return render_template("forgot_password.html", show_reset=False)
@@ -235,13 +239,14 @@ def forgot_password():
             return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
         new_password = request.form.get("new_password", "")
         confirm_password = request.form.get("confirm_password", "")
-        if len(new_password) < 12:
-            flash("Use a password with at least 12 characters.", "error")
+        if len(new_password) < 12 or len(new_password.encode('utf-8')) > 72:
+            flash("Use a password between 12 and 72 UTF-8 bytes.", "error")
             return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
         if new_password != confirm_password:
             flash("Passwords do not match.", "error")
             return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
-        if not UserModel.get_by_email(email):
+        reset_user = UserModel.get_by_email(email)
+        if not reset_user or reset_user.get('password_hash') != token_password_hash:
             flash("This reset link is no longer valid. Request a new one.", "error")
             return render_template("forgot_password.html", show_reset=False)
         password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
@@ -259,7 +264,7 @@ def forgot_password():
         user = UserModel.get_by_email(email) if email else None
         mail_ready = bool(config.SMTP_HOST and config.SMTP_FROM)
         if user and mail_ready:
-            reset_token = serializer.dumps(email)
+            reset_token = serializer.dumps({'email': email, 'password_hash': user.get('password_hash')})
             reset_url = url_for("auth.forgot_password", token=reset_token, _external=True,
                                 _scheme="https" if config.IS_PRODUCTION else None)
             message = EmailMessage()
