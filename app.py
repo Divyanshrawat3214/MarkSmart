@@ -476,7 +476,7 @@ def verify_attendance():
         date_str = now.strftime('%Y-%m-%d')
         time_str = now.strftime('%H:%M:%S')
         
-        attendance_saved, attendance_message = AttendanceModel.add(
+        attendance_saved, attendance_message = AttendanceModel.add_once(
             enroll_no=match_enroll,
             name=match_name,
             date=date_str,
