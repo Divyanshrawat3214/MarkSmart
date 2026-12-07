@@ -21,3 +21,4 @@ psycopg2-binary==2.9.13
 redis==5.2.1
 boto3==1.44.20
 xlrd==2.0.2
+waitress==3.0.2
