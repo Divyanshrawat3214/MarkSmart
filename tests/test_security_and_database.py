@@ -3,6 +3,7 @@ import stat
 import tempfile
 import unittest
 import zipfile
+import uuid
 
 from security import safe_archive_member, safe_redirect_target, build_public_url
 
@@ -48,6 +49,15 @@ class DatabaseAdapterTests(unittest.TestCase):
             with database.get_db() as conn:
                 row = conn.cursor().execute("SELECT ? AS value", (42,)).fetchone()
                 self.assertEqual(row["value"], 42)
+                cursor = conn.cursor()
+                probe = uuid.uuid4().hex
+                cursor.execute(
+                    "INSERT INTO students (enroll_no, name, class, photo_filename, face_embedding, email, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (probe, "CI Probe", "CI", "", b"\x00\x01", "ci-" + probe + "@example.invalid", ""),
+                )
+                saved = cursor.execute("SELECT face_embedding FROM students WHERE enroll_no = ?", (probe,)).fetchone()
+                self.assertEqual(bytes(saved["face_embedding"]), b"\x00\x01")
+                cursor.execute("DELETE FROM students WHERE enroll_no = ?", (probe,))
             return
 
         with tempfile.TemporaryDirectory(prefix="marksmart-test-db-") as directory:
@@ -64,6 +74,15 @@ class DatabaseAdapterTests(unittest.TestCase):
                 with database.get_db() as conn:
                     row = conn.cursor().execute("SELECT ? AS value", (42,)).fetchone()
                     self.assertEqual(row["value"], 42)
+                    cursor = conn.cursor()
+                    probe = uuid.uuid4().hex
+                    cursor.execute(
+                        "INSERT INTO students (enroll_no, name, class, photo_filename, face_embedding, email, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (probe, "CI Probe", "CI", "", b"\x00\x01", "ci-" + probe + "@example.invalid", ""),
+                    )
+                    saved = cursor.execute("SELECT face_embedding FROM students WHERE enroll_no = ?", (probe,)).fetchone()
+                    self.assertEqual(bytes(saved["face_embedding"]), b"\x00\x01")
+                    cursor.execute("DELETE FROM students WHERE enroll_no = ?", (probe,))
             finally:
                 connection = getattr(database._thread_local, "connection", None)
                 if connection is not None:
