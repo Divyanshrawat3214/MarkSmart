@@ -183,7 +183,7 @@ class RuntimeSmokeTests(unittest.TestCase):
                 with get_db() as conn:
                     conn.cursor().execute(
                         'INSERT INTO students (enroll_no, name, class, photo_filename, face_embedding, password_hash, email, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-                        (enroll, 'CI Photo Owner', 'CI', owned, None, None, None, ''),
+                        (enroll, 'CI Photo Owner', 'CI', owned, None, 'test-only-hash', None, ''),
                     )
                 with self.client.session_transaction() as session:
                     session['_user_id'] = 'student:' + enroll
