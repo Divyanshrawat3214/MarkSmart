@@ -42,12 +42,26 @@ class LocalStorage:
 
     def save_upload_path(self, source_path, filename):
         destination = self._path(self.uploads_root, filename)
-        shutil.copyfile(source_path, destination)
+        fd, temporary = tempfile.mkstemp(prefix=".marksmart-upload-", dir=self.uploads_root)
+        os.close(fd)
+        try:
+            shutil.copyfile(source_path, temporary)
+            os.replace(temporary, destination)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
         return filename
 
     def save_qr_image(self, image, filename):
         destination = self._path(self.qr_root, filename)
-        image.save(destination, format="PNG")
+        fd, temporary = tempfile.mkstemp(prefix=".marksmart-qr-", suffix=".png", dir=self.qr_root)
+        os.close(fd)
+        try:
+            image.save(temporary, format="PNG")
+            os.replace(temporary, destination)
+        finally:
+            if os.path.exists(temporary):
+                os.remove(temporary)
         return filename
 
     def upload_path(self, filename):
