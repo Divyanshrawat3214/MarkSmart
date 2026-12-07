@@ -33,6 +33,11 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
+
+@app.get('/healthz')
+def healthz():
+    # Lightweight process health check; does not run expensive face recognition.
+    return jsonify({'status': 'ok'}), 200
 app.config['SECRET_KEY'] = config.SECRET_KEY
 app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
 app.config['SESSION_COOKIE_HTTPONLY'] = config.SESSION_COOKIE_HTTPONLY
@@ -55,7 +60,7 @@ limiter = Limiter(
     key_func=get_remote_address,
     app=app,
     default_limits=["200 per day", "50 per hour"],
-    storage_uri="memory://"
+    storage_uri=config.RATELIMIT_STORAGE_URI
 )
 
 # Initialize database
