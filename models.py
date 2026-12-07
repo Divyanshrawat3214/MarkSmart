@@ -384,7 +384,7 @@ class AttendanceModel:
     @staticmethod
     def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
             longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
-        """Atomically add one attendance record per student per day."""
+        """Insert an attendance row without imposing a daily uniqueness rule (used by imports)."""
         try:
             enroll_no = str(enroll_no).strip()
             name = str(name).strip()
@@ -392,7 +392,35 @@ class AttendanceModel:
             time = str(time).strip()
             if not enroll_no or not name or not date or not time:
                 return False, "Enrollment number, name, date, and time are required"
-            score = float(liveness_score) if liveness_score is not None else None
+            score = str(float(liveness_score)) if liveness_score is not None else None
+            with get_db() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (enroll_no, name, date, time, str(latitude).strip() if latitude is not None else None,
+                     str(longitude).strip() if longitude is not None else None, score)
+                )
+            logger.info("Attendance record added successfully")
+            return True, "Attendance record added successfully"
+        except (ValueError, TypeError):
+            logger.warning("Attendance data rejected due to invalid value")
+            return False, "Invalid attendance data"
+        except Exception as exc:
+            logger.error("Attendance insert failed: %s", type(exc).__name__)
+            return False, "Unable to save attendance"
+
+    @staticmethod
+    def add_once(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
+                 longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
+        """Atomically add one verified attendance record per student per day."""
+        try:
+            enroll_no = str(enroll_no).strip()
+            name = str(name).strip()
+            date = str(date).strip()
+            time = str(time).strip()
+            if not enroll_no or not name or not date or not time:
+                return False, "Enrollment number, name, date, and time are required"
+            score = str(float(liveness_score)) if liveness_score is not None else None
             with get_db() as conn:
                 cursor = conn.cursor()
                 if is_postgres():
@@ -415,7 +443,6 @@ class AttendanceModel:
         except Exception as exc:
             logger.error("Attendance insert failed: %s", type(exc).__name__)
             return False, "Unable to save attendance"
-
     @staticmethod
     def delete_by_index(index: int) -> Tuple[bool, str]:
         """
