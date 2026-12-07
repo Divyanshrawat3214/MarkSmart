@@ -258,7 +258,7 @@ def generate_qr():
     if request.method == 'POST': 
         try:
             token = generate_qr_token()
-            # FIX 1: Removed space after 'scan?'
+            # Keep QR bearer tokens in a fragment so they are not sent to HTTP access logs.
             base_url = config.PUBLIC_BASE_URL if config.IS_PRODUCTION else request.url_root.rstrip('/')
             qr_data = f"{base_url.rstrip('/')}/scan#token={token}"
             
