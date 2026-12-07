@@ -33,7 +33,11 @@ def safe_archive_member(info):
 
 def build_public_url(public_base_url, local_path):
     """Build an email link from a configured HTTPS origin, never the request Host header."""
-    if not public_base_url or not local_path or not local_path.startswith("/"):
+    if not public_base_url or not local_path or not local_path.startswith("/") or local_path.startswith("//"):
+        return None
+    if "\\" in local_path or any(ord(char) < 32 for char in local_path):
+        return None
+    if "\\" in public_base_url or any(ord(char) < 32 for char in public_base_url):
         return None
     try:
         parsed = urlsplit(public_base_url)
