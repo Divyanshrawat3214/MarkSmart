@@ -124,13 +124,15 @@ def set_security_headers(response):
     if config.IS_PRODUCTION: 
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['X-XSS-Protection'] = '1; mode=block'
         
         if config.SESSION_COOKIE_SECURE: 
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; "
+            "base-uri 'self'; "
+            "object-src 'none'; "
+            "form-action 'self'; "
             "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.datatables.net; "
             "img-src 'self' data: https:; "
