@@ -98,6 +98,10 @@ def settings():
             if new_password != confirm_password:
                 flash('New passwords do not match.', 'error')
                 return render_template('settings.html')
+
+            if len(new_password) < 12 or len(new_password.encode('utf-8')) > 72:
+                flash('New password must contain at least 12 characters and no more than 72 UTF-8 bytes.', 'error')
+                return render_template('settings.html')
             
             # Verify current password
             user = UserModel.get_by_username(username)
