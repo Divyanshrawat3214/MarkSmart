@@ -1335,14 +1335,19 @@ def uploaded_file(filename):
     try:
         if not filename or secure_filename(filename) != filename or filename in ('.', '..'):
             return jsonify({'status': 'error', 'message': 'Not found'}), 404
-        uploads_dir = os.path.realpath(config.UPLOADS_DIR)
-        file_path = os.path.realpath(os.path.join(uploads_dir, filename))
-        if os.path.commonpath([uploads_dir, file_path]) != uploads_dir or not os.path.isfile(file_path):
-            return jsonify({'status': 'error', 'message': 'Not found'}), 404
         storage = get_storage()
         if storage.is_remote:
-            response = send_file(io.BytesIO(storage.read_upload(filename)), mimetype='image/jpeg', max_age=0)
+            import mimetypes
+            response = send_file(
+                io.BytesIO(storage.read_upload(filename)),
+                mimetype=mimetypes.guess_type(filename)[0] or 'application/octet-stream',
+                max_age=0,
+            )
         else:
+            uploads_dir = os.path.realpath(config.UPLOADS_DIR)
+            file_path = os.path.realpath(os.path.join(uploads_dir, filename))
+            if os.path.commonpath([uploads_dir, file_path]) != uploads_dir or not os.path.isfile(file_path):
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
             response = send_file(file_path, conditional=True, max_age=0)
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
