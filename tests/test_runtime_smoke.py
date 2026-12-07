@@ -152,6 +152,8 @@ class RuntimeSmokeTests(unittest.TestCase):
                 other_response = self.client.get('/uploads/' + other)
                 self.assertEqual(own_response.status_code, 200)
                 self.assertEqual(other_response.status_code, 404)
+                qr_response = self.client.get('/generate_qr')
+                self.assertIn(qr_response.status_code, (302, 403))
             finally:
                 with get_db() as conn:
                     conn.cursor().execute('DELETE FROM students WHERE enroll_no = ?', (enroll,))
