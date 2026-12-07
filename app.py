@@ -514,6 +514,7 @@ def add_student():
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
+        email = request.form.get('email', '').strip().lower()
         
         if not enroll_no or not name or not class_name: 
             return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
