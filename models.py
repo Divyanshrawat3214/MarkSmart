@@ -78,7 +78,7 @@ class StudentModel:
                 } for row in rows]
                 
         except Exception as e:
-            logger.error(f"Error fetching all students: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching all students", type(e).__name__)
             return []
     
     @staticmethod
@@ -179,7 +179,7 @@ class StudentModel:
                 return True, "Student added successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding student:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding student", type(e).__name__)
             return False, f"Error adding student: {str(e)}"
     
     @staticmethod
@@ -248,7 +248,7 @@ class StudentModel:
                 return True, "Student updated successfully"
                 
         except Exception as e:
-            logger.error(f"Error updating student: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating student", type(e).__name__)
             return False, f"Error updating student: {str(e)}"
     
     @staticmethod
@@ -277,7 +277,7 @@ class StudentModel:
                     return False, "Student not found"
                     
         except Exception as e:
-            logger.error(f"Error deleting student: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error deleting student", type(e).__name__)
             return False, f"Error deleting student: {str(e)}"
     
     @staticmethod
@@ -313,7 +313,7 @@ class StudentModel:
                 return embeddings, names, enroll_nos
                 
         except Exception as e: 
-            logger.error(f"Error getting embeddings: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error getting embeddings", type(e).__name__)
             return [], [], []
 
 
@@ -349,7 +349,7 @@ class AttendanceModel:
                 } for row in rows]
                 
         except Exception as e:
-            logger.error(f"Error fetching all attendance:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching all attendance", type(e).__name__)
             return []
     
     @staticmethod
@@ -385,7 +385,7 @@ class AttendanceModel:
                 } for row in rows]
                 
         except Exception as e:
-            logger.error(f"Error fetching attendance for date {date_str}: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching attendance for date {date_str}", type(e).__name__)
             return []
     
     @staticmethod
@@ -445,10 +445,10 @@ class AttendanceModel:
                 return True, "Attendance record added successfully"
                 
         except ValueError as e:
-            logger.error(f"Invalid data type for attendance:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Invalid data type for attendance", type(e).__name__)
             return False, f"Invalid data format: {str(e)}"
         except Exception as e:
-            logger.error(f"Error adding attendance:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding attendance", type(e).__name__)
             return False, f"Error adding attendance: {str(e)}"
     
     @staticmethod
@@ -482,7 +482,7 @@ class AttendanceModel:
                     return False, "Index out of range"
                     
         except Exception as e:
-            logger.error(f"Error deleting attendance: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error deleting attendance", type(e).__name__)
             return False, f"Error deleting attendance: {str(e)}"
     
     @staticmethod
@@ -559,7 +559,7 @@ class FeedbackModel:
                 return True, "Feedback submitted successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding feedback: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding feedback", type(e).__name__)
             return False, f"Error adding feedback: {str(e)}"
 
 
@@ -622,7 +622,7 @@ class UserModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching user by email: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching user by email", type(e).__name__)
             return None
     
     @staticmethod
@@ -657,7 +657,7 @@ class UserModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching user by username:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching user by username", type(e).__name__)
             return None
     
     @staticmethod
@@ -703,7 +703,7 @@ class UserModel:
                 return True, "User registered successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding user: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding user", type(e).__name__)
             return False, f"Error adding user: {str(e)}"
     
     @staticmethod
@@ -740,7 +740,7 @@ class UserModel:
                     return False, "User not found"
                     
         except Exception as e:
-            logger.error(f"Error updating password: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating password", type(e).__name__)
             return False, f"Error updating password:  {str(e)}"
     
     @staticmethod
@@ -777,7 +777,7 @@ class UserModel:
                     return False, "User not found"
                     
         except Exception as e: 
-            logger.error(f"Error updating password: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating password", type(e).__name__)
             return False, f"Error updating password: {str(e)}"
     
     @staticmethod
@@ -823,5 +823,5 @@ class UserModel:
                     return False, "User not found"
                     
         except Exception as e:
-            logger.error(f"Error updating username: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating username", type(e).__name__)
             return False, f"Error updating username:  {str(e)}"
