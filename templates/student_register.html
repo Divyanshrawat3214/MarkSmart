@@ -16,33 +16,23 @@
     <div class="container">
         <div class="register-container">
             <h2 class="text-center mb-4">Student Registration</h2>
+            {% if registration_error %}
+            <div class="alert alert-danger">{{ registration_error }}</div>
+            {% endif %}
             <form id="registerForm">
-                <div class="mb-3">
-                    <label class="form-label">Enrollment Number <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" id="enroll_no" name="enroll_no" required>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Name <span class="text-danger">*</span></label>
-                    <input type="text" class="form-control" id="name" name="name" required>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Class</label>
-                    <input type="text" class="form-control" id="class" name="class">
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Email (Optional)</label>
-                    <input type="email" class="form-control" id="email" name="email">
-                </div>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% if show_password_form %}
+                <input type="hidden" name="token" value="{{ registration_token }}">
+                <p class="mb-3">Set a password to activate your verified student account.</p>
                 <div class="mb-3">
                     <label class="form-label">Password <span class="text-danger">*</span></label>
                     <input type="password" class="form-control" id="password" name="password" required>
                     <div class="password-rules">
                         <ul>
                             <li>8-16 characters</li>
-                            <li>At least 1 uppercase letter</li>
-                            <li>At least 1 lowercase letter</li>
+                            <li>At least 1 uppercase and 1 lowercase letter</li>
                             <li>At least 1 digit</li>
-                            <li>At least 1 special character (!@#$%^&*(),.?":{}|&lt;&gt;)</li>
+                            <li>At least 1 special character (!@#$%^&amp;*(),.?":{}|&lt;&gt;)</li>
                         </ul>
                     </div>
                 </div>
@@ -50,9 +40,24 @@
                     <label class="form-label">Confirm Password <span class="text-danger">*</span></label>
                     <input type="password" class="form-control" id="confirm_password" name="confirm_password" required>
                 </div>
+                {% else %}
+                <p class="mb-3">Enter the details already registered by your administrator. A verification link will be sent to that email address.</p>
+                <div class="mb-3">
+                    <label class="form-label">Enrollment Number <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="enroll_no" name="enroll_no" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Registered Name <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="name" name="name" required>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Registered Email <span class="text-danger">*</span></label>
+                    <input type="email" class="form-control" id="email" name="email" required>
+                </div>
+                {% endif %}
                 <div id="errorMessage" class="alert alert-danger d-none"></div>
                 <div id="successMessage" class="alert alert-success d-none"></div>
-                <button type="submit" class="btn btn-primary w-100">Register</button>
+                <button type="submit" class="btn btn-primary w-100">{% if show_password_form %}Activate Account{% else %}Send Verification Link{% endif %}</button>
                 <div class="text-center mt-3">
                     <a href="{{ url_for('main.student_login') }}">Already registered? Login here</a>
                 </div>
@@ -66,30 +71,29 @@
             const successDiv = document.getElementById('successMessage');
             errorDiv.classList.add('d-none');
             successDiv.classList.add('d-none');
-            
-            const formData = new FormData(e.target);
-            const data = Object.fromEntries(formData);
-            
-            const response = await fetch('{{ url_for("main.student_register") }}', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-                body: new URLSearchParams(data)
-            });
-            
-            const result = await response.json();
-            
-            if (result.status === 'success') {
-                successDiv.textContent = result.message;
-                successDiv.classList.remove('d-none');
-                setTimeout(() => {
-                    window.location.href = '{{ url_for("main.student_login") }}';
-                }, 2000);
-            } else {
-                errorDiv.textContent = result.message || 'Registration failed';
+            try {
+                const formData = new FormData(e.target);
+                const response = await fetch('{{ url_for("main.student_register") }}', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                    body: new URLSearchParams(Object.fromEntries(formData))
+                });
+                const result = await response.json();
+                if (response.ok && result.status === 'success') {
+                    successDiv.textContent = result.message;
+                    successDiv.classList.remove('d-none');
+                    {% if show_password_form %}
+                    setTimeout(() => { window.location.href = '{{ url_for("main.student_login") }}'; }, 1800);
+                    {% endif %}
+                } else {
+                    errorDiv.textContent = result.message || 'Registration failed';
+                    errorDiv.classList.remove('d-none');
+                }
+            } catch (error) {
+                errorDiv.textContent = 'Unable to contact the server. Please try again.';
                 errorDiv.classList.remove('d-none');
             }
         });
     </script>
 </body>
 </html>
-
