@@ -18,6 +18,9 @@ from flask_limiter.util import get_remote_address
 from werkzeug.utils import secure_filename
 from PIL import Image
 import zipfile
+import tempfile
+import stat
+import posixpath
 import config
 from models import StudentModel, AttendanceModel, FeedbackModel, UserModel, compute_face_embedding
 from auth import init_auth, login_required, login_manager, User
@@ -166,6 +169,19 @@ def admin_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
+def validate_image_file(path):
+    """Validate image bytes, format, dimensions and decompression-bomb limits."""
+    try:
+        with Image.open(path) as image:
+            if image.format not in {'JPEG', 'PNG'}:
+                return False
+            width, height = image.size
+            if width < 200 or height < 200 or width * height > 25_000_000:
+                return False
+            image.verify()
+        return True
+    except Exception:
+        return False
 def allowed_file(filename):
     """Check if file extension is allowed"""
     if not filename or '.' not in filename:
@@ -587,115 +603,133 @@ def delete_student(enroll_no):
 @main_bp.route('/api/students/bulk_upload', methods=['POST'])
 @login_required
 def bulk_upload_students():
-    """Bulk upload students from Excel"""
+    """Bulk upload students with archive validation and guaranteed temp cleanup."""
     excel_file = request.files.get('excel_file')
-    if not excel_file:
-        return jsonify({'status': 'error', 'message': 'No Excel file provided'}), 400
-    
-    uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
+    if not excel_file or not excel_file.filename or not allowed_file(excel_file.filename.replace('.xlsx', '.xlsx')):
+        return jsonify({'status': 'error', 'message': 'A valid Excel file is required'}), 400
+
+    uploads_dir = os.path.abspath(config.UPLOADS_DIR)
     os.makedirs(uploads_dir, exist_ok=True)
-    
-    excel_path = os.path.join(uploads_dir, f"temp_{secrets.token_hex(8)}.xlsx")
-    excel_file.save(excel_path)
-    
+    success_count = 0
+    error_count = 0
+    errors = []
     try:
-        df = pd.read_excel(excel_path)
-        required_columns = ['enroll_no', 'name', 'class']
-        if not all(col in df.columns for col in required_columns):
-            return jsonify({'status': 'error', 'message': f'Excel must have columns: {", ".join(required_columns)}'}), 400
-        
-        photos_zip = request.files.get('photos_zip')
-        photos_dict = {}
-        zip_path = None
-        if photos_zip:
-            zip_path = os.path.join(uploads_dir, f"temp_{secrets.token_hex(8)}.zip")
-            photos_zip.save(zip_path)
-            try:
-                with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                    zip_ref.extractall(uploads_dir)
-                    for file in zip_ref.namelist():
-                        if file.lower().endswith(('.jpg', '.jpeg', '.png')):
-                            enroll_no_from_zip = os.path.splitext(os.path.basename(file))[0]
-                            photos_dict[enroll_no_from_zip] = os.path.join(uploads_dir, file)
-            except zipfile.BadZipFile:
-                return jsonify({'status': 'error', 'message': 'Invalid ZIP file'}), 400
-        
-        success_count = 0
-        error_count = 0
-        errors = []
-        
-        for _, row in df.iterrows():
-            enroll_no = str(row['enroll_no']).strip()
-            name = str(row['name']).strip()
-            class_name = str(row['class']).strip()
-            photo_filename = str(row.get('photo_filename', '')).strip()
-            metadata = str(row.get('metadata', '')).strip()
-            
-            photo_path = None
-            if enroll_no in photos_dict: 
-                photo_path = photos_dict[enroll_no]
-            elif photo_filename:
-                photo_path = os.path.join(uploads_dir, photo_filename)
-                if not os.path.exists(photo_path):
-                    photo_path = None
-            
-            if not photo_path or not os.path.exists(photo_path):
-                errors.append(f"{enroll_no}: Photo not found")
-                error_count += 1
-                continue
-            
-            face_embedding = compute_face_embedding(photo_path)
-            if face_embedding is None:
-                errors.append(f"{enroll_no}: No face detected in photo")
-                error_count += 1
-                continue
-            
-            file_ext = os.path.splitext(photo_path)[1] if '.' in photo_path else '.jpg'
-            random_id = uuid.uuid4().hex
-            final_filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
-            final_path = os.path.join(uploads_dir, final_filename)
-            
-            try:
-                shutil.copy2(photo_path, final_path)
-            except Exception as e:
-                errors.append(f"{enroll_no}: Failed to copy photo")
-                error_count += 1
-                continue
-            
-            success, message = StudentModel.add(
-                enroll_no=enroll_no,
-                name=name,
-                class_name=class_name,
-                photo_filename=final_filename,
-                face_embedding=face_embedding,
-                metadata=metadata
-            )
-            
-            if success: 
-                success_count += 1
-            else:
-                errors.append(f"{enroll_no}: {message}")
-                error_count += 1
-        
-        if os.path.exists(excel_path):
-            os.remove(excel_path)
-        if zip_path and os.path.exists(zip_path):
-            os.remove(zip_path)
-        
+        # TemporaryDirectory removes the Excel, ZIP and extracted staging files
+        # on every return path, including malformed archives and exceptions.
+        with tempfile.TemporaryDirectory(prefix='marksmart-bulk-') as work_dir:
+            excel_path = os.path.join(work_dir, 'students.xlsx')
+            excel_file.save(excel_path)
+            df = pd.read_excel(excel_path, engine='openpyxl')
+            required_columns = {'enroll_no', 'name', 'class'}
+            if not required_columns.issubset(set(df.columns)):
+                return jsonify({'status': 'error', 'message': 'Excel must contain enroll_no, name and class columns'}), 400
+            if len(df.index) > 5000:
+                return jsonify({'status': 'error', 'message': 'Excel file contains too many rows (maximum 5000)'}), 400
+
+            photos_dict = {}
+            photos_zip = request.files.get('photos_zip')
+            if photos_zip and photos_zip.filename:
+                zip_path = os.path.join(work_dir, 'photos.zip')
+                photos_zip.save(zip_path)
+                staged_photos = os.path.join(work_dir, 'photos')
+                os.makedirs(staged_photos, exist_ok=True)
+                try:
+                    with zipfile.ZipFile(zip_path, 'r') as archive:
+                        members = [info for info in archive.infolist() if not info.is_dir()]
+                        if len(members) > 5000:
+                            raise ValueError('ZIP contains too many files')
+                        total_size = 0
+                        for info in members:
+                            raw_name = info.filename.replace('\\\\', '/')
+                            normalized = posixpath.normpath(raw_name)
+                            mode = (info.external_attr >> 16) & 0xFFFF
+                            if (raw_name.startswith('/') or normalized in ('.', '..') or normalized.startswith('../')
+                                or ':' in normalized or stat.S_ISLNK(mode)):
+                                raise ValueError('ZIP contains an unsafe file path')
+                            if not normalized.lower().endswith(('.jpg', '.jpeg', '.png')):
+                                continue
+                            if info.file_size > 10 * 1024 * 1024:
+                                raise ValueError('An image in the ZIP exceeds 10 MB')
+                            total_size += info.file_size
+                            if total_size > 100 * 1024 * 1024:
+                                raise ValueError('ZIP expands beyond the 100 MB limit')
+                            enrollment = os.path.splitext(os.path.basename(normalized))[0].strip()
+                            if not enrollment or enrollment in photos_dict:
+                                raise ValueError('ZIP has an empty or duplicate enrollment filename')
+                            staged_path = os.path.join(staged_photos, uuid.uuid4().hex + os.path.splitext(normalized)[1].lower())
+                            with archive.open(info, 'r') as source, open(staged_path, 'xb') as target:
+                                copied = 0
+                                while True:
+                                    chunk = source.read(1024 * 1024)
+                                    if not chunk:
+                                        break
+                                    copied += len(chunk)
+                                    if copied > info.file_size or copied > 10 * 1024 * 1024:
+                                        raise ValueError('ZIP member exceeded its declared size')
+                                    target.write(chunk)
+                            photos_dict[enrollment] = staged_path
+                except (zipfile.BadZipFile, RuntimeError, ValueError) as archive_error:
+                    return jsonify({'status': 'error', 'message': str(archive_error) if config.IS_PRODUCTION else 'Invalid or unsafe ZIP archive'}), 400
+
+            for _, row in df.iterrows():
+                enroll_no = str(row.get('enroll_no', '')).strip()
+                name = str(row.get('name', '')).strip()
+                class_name = str(row.get('class', '')).strip()
+                photo_filename = str(row.get('photo_filename', '')).strip()
+                metadata = str(row.get('metadata', '')).strip()
+                if not enroll_no or not name:
+                    errors.append('A row is missing enrollment number or name')
+                    error_count += 1
+                    continue
+
+                photo_path = photos_dict.get(enroll_no)
+                if not photo_path and photo_filename:
+                    # Only allow a plain filename located directly inside uploads.
+                    if os.path.basename(photo_filename) == photo_filename and '/' not in photo_filename and '\\\\' not in photo_filename:
+                        candidate = os.path.realpath(os.path.join(uploads_dir, photo_filename))
+                        if os.path.commonpath([uploads_dir, candidate]) == uploads_dir and os.path.isfile(candidate):
+                            photo_path = candidate
+                if not photo_path or not os.path.isfile(photo_path) or not validate_image_file(photo_path):
+                    errors.append(f'{enroll_no}: Photo missing or invalid')
+                    error_count += 1
+                    continue
+
+                face_embedding = compute_face_embedding(photo_path)
+                if face_embedding is None:
+                    errors.append(f'{enroll_no}: No face detected in photo')
+                    error_count += 1
+                    continue
+
+                ext = os.path.splitext(photo_path)[1].lower()
+                final_filename = secure_filename(f'{enroll_no}_{uuid.uuid4().hex}{ext}')
+                final_path = os.path.join(uploads_dir, final_filename)
+                try:
+                    shutil.copyfile(photo_path, final_path)
+                    success, message = StudentModel.add(
+                        enroll_no=enroll_no, name=name, class_name=class_name,
+                        photo_filename=final_filename, face_embedding=face_embedding, metadata=metadata
+                    )
+                    if success:
+                        success_count += 1
+                    else:
+                        if os.path.exists(final_path):
+                            os.remove(final_path)
+                        errors.append(f'{enroll_no}: {message}')
+                        error_count += 1
+                except Exception:
+                    if os.path.exists(final_path):
+                        os.remove(final_path)
+                    errors.append(f'{enroll_no}: Failed to save student photo')
+                    error_count += 1
+
         return jsonify({
             'status': 'success',
             'message': f'Processed {success_count} students, {error_count} errors',
-            'success_count': success_count,
-            'error_count': error_count,
-            'errors': errors[:10]
+            'success_count': success_count, 'error_count': error_count, 'errors': errors[:10]
         })
-        
-    except Exception as e: 
-        app.logger.error(f"Error processing bulk upload: {str(e)}", exc_info=True)
-        if os.path.exists(excel_path):
-            os.remove(excel_path)
-        error_msg = 'Error processing file. Please check format.' if config.IS_PRODUCTION else str(e)
-        return jsonify({'status': 'error', 'message': error_msg}), 500
+    except Exception as exc:
+        app.logger.error('Bulk upload failed: %s', type(exc).__name__, exc_info=not config.IS_PRODUCTION)
+        return jsonify({'status': 'error', 'message': 'Error processing file. Please check the format and try again.'}), 500
 
 @main_bp.route('/api/attendance', methods=['GET'])
 @login_required
