@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from io import BytesIO
 import os
 import re
+import mimetypes
 import shutil
 import tempfile
 
@@ -87,7 +88,7 @@ class S3Storage:
 
     def save_upload_path(self, source_path, filename):
         self.client.upload_file(source_path, self.bucket, self._key("uploads", filename),
-                                ExtraArgs={"ContentType": "image/jpeg"})
+                                ExtraArgs={"ContentType": mimetypes.guess_type(filename)[0] or "application/octet-stream"})
         return filename
 
     def save_qr_image(self, image, filename):
