@@ -1207,6 +1207,8 @@ def unified_auth_api():
         if mode == "register":
             if password != confirm_password:
                 return jsonify({"status": "error", "message": "Passwords do not match"}), 400
+            if role == "admin" and (len(password) < 12 or len(password.encode("utf-8")) > 72):
+                return jsonify({"status": "error", "message": "Administrator passwords must be 12 to 72 UTF-8 bytes."}), 400
 
         if role == "student":
             enroll_no = username
