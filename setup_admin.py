@@ -8,6 +8,7 @@ from models import UserModel
 from database import init_database
 
 def create_admin():
+    init_database()
     print("=" * 50)
     print("Admin Account Setup")
     print("=" * 50)
