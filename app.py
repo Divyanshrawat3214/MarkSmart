@@ -284,9 +284,21 @@ def scan():
 def verify_attendance():
     """Verify attendance with face recognition and liveness"""
     if config.IS_PRODUCTION:
-        origin = request.headers.get('Origin') or request.headers.get('Referer', '')
-        if origin and not origin.startswith(request.url_root.rstrip('/')):
-            app.logger.warning(f"Invalid origin attempt from {get_remote_address()}: {origin}")
+        supplied_origin = request.headers.get('Origin') or request.headers.get('Referer', '')
+        try:
+            parsed_origin = urlsplit(supplied_origin)
+            parsed_request = urlsplit(request.host_url)
+            trusted = set(getattr(config, 'TRUSTED_ORIGINS', []))
+            normalized_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}".lower()
+            same_host = parsed_origin.netloc.lower() == parsed_request.netloc.lower()
+            allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and (
+                same_host or normalized_origin in trusted
+            )
+        except (TypeError, ValueError):
+            allowed_origin = False
+        if not allowed_origin:
+            app.logger.warning("Rejected attendance verification request with untrusted origin")
+            return jsonify({'status': 'error', 'message': 'Request origin is not allowed'}), 403
     
     token = request.form.get('token')
     if not token:
@@ -1286,15 +1298,16 @@ app.register_blueprint(main_bp)
 def uploaded_file(filename):
     """Serve uploaded photos"""
     try:
-        filename = secure_filename(filename)
-        uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-        file_path = os.path.join(uploads_dir, filename)
-        
-        if not os.path.exists(file_path) or not os.path.abspath(file_path).startswith(os.path.abspath(uploads_dir)):
-            app.logger.warning(f"Unauthorized access attempt: {filename}")
+        if not filename or secure_filename(filename) != filename or filename in ('.', '..'):
             return jsonify({'status': 'error', 'message': 'Not found'}), 404
-        
-        return send_file(file_path)
+        uploads_dir = os.path.realpath(config.UPLOADS_DIR)
+        file_path = os.path.realpath(os.path.join(uploads_dir, filename))
+        if os.path.commonpath([uploads_dir, file_path]) != uploads_dir or not os.path.isfile(file_path):
+            return jsonify({'status': 'error', 'message': 'Not found'}), 404
+        response = send_file(file_path, conditional=True, max_age=0)
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
     except Exception as e: 
         app.logger.error(f"Error serving file: {str(e)}")
         return jsonify({'status': 'error', 'message': 'Not found'}), 404
