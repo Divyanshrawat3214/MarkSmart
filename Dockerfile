@@ -16,6 +16,9 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libopenblas0 liblapack3 libglib2.0-0 libgomp1 gosu && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 appuser && mkdir -p /data && chown -R appuser:appuser /data /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser . .
-USER appuser
+USER root
+COPY --chown=root:root docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["sh", "/usr/local/bin/docker-entrypoint.sh"]
 EXPOSE 5000
 CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${WEB_CONCURRENCY:-1} --threads 2 --timeout 120 --graceful-timeout 30 --access-logfile - --error-logfile - wsgi:app"]
