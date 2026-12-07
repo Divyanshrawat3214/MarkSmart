@@ -29,6 +29,7 @@ from flask_login import current_user, UserMixin, login_user as flask_login_user,
 from student_auth import validate_password, hash_password, verify_password
 from database import get_db, init_database
 import re
+from urllib.parse import urlsplit
 import logging
 
 # Configure logging
@@ -552,7 +553,9 @@ def edit_student(enroll_no):
         photo_filename = None
         
         photo = request.files.get('photo')
-        if photo and allowed_file(photo.filename):
+        if photo and photo.filename and not allowed_file(photo.filename):
+            return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
+        if photo and photo.filename and allowed_file(photo.filename):
             uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
             os.makedirs(uploads_dir, exist_ok=True)
             
@@ -605,7 +608,7 @@ def delete_student(enroll_no):
 def bulk_upload_students():
     """Bulk upload students with archive validation and guaranteed temp cleanup."""
     excel_file = request.files.get('excel_file')
-    if not excel_file or not excel_file.filename or not allowed_file(excel_file.filename.replace('.xlsx', '.xlsx')):
+    if not excel_file or not excel_file.filename or not excel_file.filename.lower().endswith('.xlsx'):
         return jsonify({'status': 'error', 'message': 'A valid Excel file is required'}), 400
 
     uploads_dir = os.path.abspath(config.UPLOADS_DIR)
