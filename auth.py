@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, current_app
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required as flask_login_required, current_user
 from werkzeug.security import check_password_hash
@@ -25,6 +26,20 @@ def load_user(username):
     return None
 
 auth_bp = Blueprint('auth', __name__)
+def _safe_next_url(target):
+    """Allow only same-origin absolute-path redirects; reject scheme-relative URLs."""
+    if not target or not isinstance(target, str):
+        return None
+    if any(ord(ch) < 32 for ch in target) or '\\\\' in target:
+        return None
+    try:
+        parsed = urlsplit(target)
+    except ValueError:
+        return None
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith('/') or parsed.path.startswith('//'):
+        return None
+    return target
+
 
 @auth_bp.route('/signin', methods=['GET'])
 def signin():
@@ -52,7 +67,7 @@ def login():
                     login_user(user_obj, remember=True)
                     current_app.logger.info(f"Successful login: {username}")
                     next_page = request.args.get('next')
-                    return redirect(next_page or url_for('main.dashboard'))
+                    return redirect(_safe_next_url(next_page) or url_for('main.dashboard'))
                 else:
                     current_app.logger.warning(f"Failed login attempt for username: {username}")
                     flash('Invalid username or password.', 'error')
