@@ -17,6 +17,9 @@ class RuntimeSmokeTests(unittest.TestCase):
         response = self.client.get('/healthz')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()['status'], 'ok')
+        self.assertEqual(response.headers.get('X-Frame-Options'), 'DENY')
+        self.assertEqual(response.headers.get('X-Content-Type-Options'), 'nosniff')
+        self.assertIn("object-src 'none'", response.headers.get('Content-Security-Policy', ''))
 
     def test_https_redirect_uses_canonical_origin_not_host_header(self):
         import config
