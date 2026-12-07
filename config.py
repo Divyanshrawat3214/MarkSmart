@@ -70,7 +70,16 @@ S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "").strip() or None
 S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "").strip() or None
 BACKUP_DIR = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(DATA_DIR, "backups")))
 TRUSTED_ORIGINS = [v.strip().lower() for v in os.environ.get("TRUSTED_ORIGINS", "").split(",") if v.strip()]
-RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
+RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://").strip()
+ALLOW_IN_MEMORY_RATE_LIMITS = os.environ.get("ALLOW_IN_MEMORY_RATE_LIMITS", "false").lower() == "true"
+
+if IS_PRODUCTION:
+    if not ADMIN_USERNAMES:
+        raise RuntimeError("ADMIN_USERNAMES must contain at least one allowlisted administrator in production")
+    if not PUBLIC_BASE_URL.startswith("https://"):
+        raise RuntimeError("PUBLIC_BASE_URL must be the canonical HTTPS origin in production")
+    if RATELIMIT_STORAGE_URI.startswith("memory://") and not ALLOW_IN_MEMORY_RATE_LIMITS:
+        raise RuntimeError("Configure Redis via RATELIMIT_STORAGE_URI in production, or explicitly allow memory storage only for a single-instance deployment")
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
 SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
