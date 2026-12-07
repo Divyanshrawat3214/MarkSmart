@@ -30,7 +30,7 @@ for directory in (DATA_DIR, QR_DIR, UPLOADS_DIR, FACES_DIR):
     os.makedirs(directory, exist_ok=True)
 
 MAX_CONTENT_LENGTH = int(os.environ.get("MAX_CONTENT_LENGTH", str(8 * 1024 * 1024)))
-ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif"}
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg"}
 JWT_EXPIRY_MINUTES = int(os.environ.get("JWT_EXPIRY_MINUTES", "30"))
 FACE_TOLERANCE = float(os.environ.get("FACE_TOLERANCE", "0.6"))
 
