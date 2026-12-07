@@ -244,7 +244,7 @@ def dashboard():
     return render_template('dashboard.html')
 
 @main_bp.route('/generate_qr', methods=['GET', 'POST'])
-@login_required
+@admin_required
 def generate_qr():
     """Generate QR code with JWT token"""
     if request.method == 'POST': 
