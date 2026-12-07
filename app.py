@@ -259,7 +259,8 @@ def generate_qr():
         try:
             token = generate_qr_token()
             # FIX 1: Removed space after 'scan?'
-            qr_data = f"{request.url_root}scan?token={token}"
+            base_url = config.PUBLIC_BASE_URL if config.IS_PRODUCTION else request.url_root.rstrip('/')
+            qr_data = f"{base_url.rstrip('/')}/scan#token={token}"
             
             qr = qrcode.QRCode(version=1, box_size=10, border=5)
             qr.add_data(qr_data)
@@ -1365,7 +1366,7 @@ def chatbot_student_summary():
 app.register_blueprint(main_bp)
 
 # Apply shared authentication throttles after both blueprints are registered.
-for _endpoint in ('auth.login', 'auth.forgot_password', 'main.student_login', 'main.student_register'):
+for _endpoint in ('auth.login', 'auth.register', 'auth.forgot_password', 'main.student_login', 'main.student_register'):
     _view = app.view_functions.get(_endpoint)
     if _view is not None:
         app.view_functions[_endpoint] = limiter.limit('5 per minute')(_view)
