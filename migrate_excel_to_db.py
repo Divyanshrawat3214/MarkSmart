@@ -38,7 +38,7 @@ def migrate_students():
         # Check if already exists
         existing = StudentModel.get_by_enroll(enroll_no)
         if existing:
-            print(f"Student {enroll_no} already exists, skipping...")
+            print("Existing student record skipped.")
             continue
         
         # Decode embedding from Excel format
@@ -57,7 +57,7 @@ def migrate_students():
         if success:
             count += 1
         else:
-            print(f"Error migrating student {enroll_no}: {message}")
+            print("Student row migration failed.")
     
     return count
 
@@ -88,7 +88,7 @@ def migrate_attendance():
         if success:
             count += 1
         else:
-            print(f"Error migrating attendance record for {enroll_no}: {result_message}")
+            print("Attendance row migration failed.")
     
     return count
 
@@ -112,7 +112,7 @@ def migrate_users():
         # Check if already exists
         existing = UserModel.get_by_email(email)
         if existing:
-            print(f"User {email} already exists, skipping...")
+            print("Existing user record skipped.")
             continue
         
         success, message = UserModel.add(email, username, password_hash)
@@ -120,7 +120,7 @@ def migrate_users():
         if success:
             count += 1
         else:
-            print(f"Error migrating user {email}: {message}")
+            print("User row migration failed.")
     
     return count
 
@@ -145,7 +145,7 @@ def migrate_feedback():
         if success:
             count += 1
         else:
-            print(f"Error migrating feedback from {name}: {result_message}")
+            print("Feedback row migration failed.")
     
     return count
 
@@ -163,7 +163,7 @@ def main():
     print()
     
     # Migrate data
-    print("Migrating data from Excel files to SQLite database...")
+    print("Migrating data from Excel files to the configured database...")
     print()
     
     students_count = migrate_students()
