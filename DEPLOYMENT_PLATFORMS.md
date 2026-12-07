@@ -2,37 +2,37 @@
 
 ## Architecture found in source
 
-MarkSmart is a Python 3.11 Flask monolith using Jinja templates and static JavaScript/CSS. SQLite is the active database (`data/marksmart.db`); face embeddings are stored as BLOBs. Student image uploads and QR images are written to local directories. Face recognition uses dlib/face-recognition, NumPy and headless OpenCV. Pandas/openpyxl support Excel import/export. Gemini is optional.
+MarkSmart is a Python 3.11 Flask monolith using Jinja templates and static JavaScript/CSS. SQLite remains the default local/single-instance database; PostgreSQL is selectable with `DATABASE_URL`. Face embeddings are stored as database BLOB/BYTEA values. Student photos and QR images use a local or S3-compatible storage adapter. Face recognition uses dlib/face-recognition, NumPy and headless OpenCV. Pandas/openpyxl support Excel import/export. The optional chatbot uses the maintained `google-genai` SDK.
 
 ## Important deployment constraints
 
 - SQLite and local media are stateful. The container root filesystem is ephemeral on several providers. Configure `DATA_DIR`, `UPLOADS_DIR`, `QR_DIR`, and `FACES_DIR` to persistent mounted paths.
 - Current SQLite/local-file storage is a **single-instance** architecture. Do not scale replicas against separate local volumes or share one SQLite file over network storage. Move to managed PostgreSQL and object storage before horizontal scaling.
 - Face recognition is CPU/memory intensive. Start with one Gunicorn worker and measure before increasing concurrency.
-- This branch now includes a PostgreSQL DB-API adapter and S3-compatible media backend. These adapters still require integration testing against the target provider before production cutover.
+- This branch includes a PostgreSQL DB-API adapter, S3-compatible media backend, shared Redis rate-limit configuration and migration utilities. The adapter code is covered by CI tests, but a live managed PostgreSQL/Redis/S3 provider integration has not yet been run.
 - The exact Koyeb storage failure needs the deployment error/build log and instance metrics to identify conclusively. The source does write DB/uploads/QR/log data to filesystem paths.
 
 ## Platform compatibility
 
 | Platform | Compatibility | Notes |
 |---|---|---|
-| Koyeb | Docker-compatible | Local SSD is ephemeral; use a persistent database/object store. Koyeb Volumes are public preview, limited to Washington DC/Frankfurt and 1–10 GB per current docs. |
-| Render | Docker web service | Persistent disks require paid service; free web services lose local files on restart/redeploy and cannot attach disks. |
-| Railway | Docker-compatible | Attach a volume at `/data`, set the data paths; current SQLite setup remains single replica. |
-| Fly.io | Docker-compatible | Volume is attached to one Machine, not replicated; current SQLite setup remains one Machine. |
+| Koyeb | Docker-compatible | Prefer managed PostgreSQL + private S3-compatible storage + Redis. Local SSD is ephemeral. Volumes remain public preview, only 1–10 GB in Washington DC/Frankfurt, scale-one, and unavailable to Free/Eco instances; Singapore deployments cannot attach them. |
+| Render | Docker web service | `render.yaml` uses the Standard legacy plan (1 CPU/2 GB RAM) and a paid persistent disk. A disk-backed service is single-instance; use PostgreSQL/S3/Redis and remove the disk to scale. Free services have ephemeral filesystems. |
+| Railway | Docker-compatible | Attach a volume at `/data` for SQLite/local media; Railway volumes cannot be used with replicas. For multi-instance use PostgreSQL, S3 and Redis without a local data volume. |
+| Fly.io | Docker-compatible | Volume attaches to one Machine and is not replicated. Use one Machine for SQLite; use PostgreSQL/S3/Redis for multiple Machines. |
 | Vercel | Not recommended for full app | Python Functions have bundle/runtime limits; current native dlib/OpenCV workload and persistent SQLite/media model are a poor fit. Could host a future separated static frontend. |
 | Hugging Face Spaces | Demo only | Docker Space possible, but free hardware sleeps and local disk is not persistent; do not store real student biometric data there. |
 | Docker VPS | Strong fit | Mount persistent host storage at `/data`; operator manages TLS, firewall, backups and monitoring. |
 
 ## Environment variables
 
-Required in production: `APP_ENV=production`, stable independent `SECRET_KEY`, stable independent `JWT_SECRET_KEY`.
+Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` and `JWT_SECRET_KEY`, comma-separated `ADMIN_USERNAMES`, canonical `PUBLIC_BASE_URL=https://...`, and shared `RATELIMIT_STORAGE_URI=rediss://...` for multi-worker or multi-instance operation. In-memory rate limits require the explicit `ALLOW_IN_MEMORY_RATE_LIMITS=true` exception and must be limited to one instance/process.
 
-Storage: `DATA_DIR`, `UPLOADS_DIR`, `QR_DIR`, `FACES_DIR`.
+Storage: `DATA_DIR`, `UPLOADS_DIR`, `QR_DIR`, `FACES_DIR`, `STORAGE_BACKEND=local|s3`; S3 mode also requires `S3_BUCKET` and private bucket credentials/configuration.
 
 Runtime: `HOST=0.0.0.0`, platform-provided `PORT` (default 5000), `WEB_CONCURRENCY=1`, `MAX_CONTENT_LENGTH`, `LOG_LEVEL`. Leave `LOG_FILE` unset in containers to log to stdout.
 
-Optional: `GEMINI_API_KEY`, `ADMIN_USERNAMES`, `ADMIN_DEPARTMENT_CODE`, `RATELIMIT_STORAGE_URI`. Use shared Redis for rate limits before multi-instance deployment.
+Optional: `DATABASE_URL` (PostgreSQL), `SMTP_HOST`/`SMTP_PORT`/`SMTP_USERNAME`/`SMTP_PASSWORD`/`SMTP_FROM`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_ALLOW_ATTENDANCE_DATA`, `ADMIN_DEPARTMENT_CODE`, `TRUSTED_ORIGINS`, and `PROXY_FIX_HOPS`. Gemini attendance-data sharing is disabled by default; when enabled, only pseudonymized aggregate statistics are sent, not names or enrollment numbers.
 
 Never commit `.env`; use provider secret management. `.env.example` contains placeholders only.
 
@@ -40,7 +40,7 @@ Never commit `.env`; use provider secret management. `.env.example` contains pla
 
 Build: `docker build -t marksmart .`
 
-Run with persistent volume mounted at `/data`; set `DATA_DIR=/data`, `UPLOADS_DIR=/data/uploads`, `QR_DIR=/data/qr_codes`, `FACES_DIR=/data/faces`, `APP_ENV=production`, `SECRET_KEY`, and `JWT_SECRET_KEY`. The Dockerfile runs Gunicorn on `0.0.0.0:$PORT`, defaults to one worker, and logs to stdout/stderr.
+Run with a persistent volume mounted at `/data` for SQLite/local media, or configure PostgreSQL + S3 + Redis for a stateless app container. Set `DATA_DIR=/data`, `UPLOADS_DIR=/data/uploads`, `QR_DIR=/data/qr_codes`, `FACES_DIR=/data/faces`, `APP_ENV=production`, both secrets, `ADMIN_USERNAMES`, `PUBLIC_BASE_URL`, and `RATELIMIT_STORAGE_URI`. The Dockerfile runs Gunicorn on `0.0.0.0:$PORT`, defaults to one worker, and logs to stdout/stderr. Start with at least 2 GB RAM for the dlib/OpenCV workload; measure actual peak memory before reducing it.
 
 Back up the volume before upgrades. Never regenerate session/JWT secrets on every restart.
 
@@ -50,32 +50,32 @@ Back up the volume before upgrades. Never regenerate session/JWT secrets on ever
 - Health check path: `/healthz`.
 - Attach a persistent disk mounted at `/var/data`; only paths under this mount persist.
 - Set the environment paths in `render.yaml`; generated secret values are created for the service.
-- Free web services have ephemeral filesystems, spin down after idle, and cannot attach persistent disks. Free is for testing, not persistent attendance data.
-- Current SQLite design must remain one instance; managed PostgreSQL is the future scale-out path.
+- `render.yaml` selects `plan: standard` (1 CPU/2 GB RAM) because the native face-recognition stack is memory intensive, and mounts a paid disk at `/var/data`.
+- Free web services have ephemeral filesystems, spin down after 15 minutes idle, cannot attach persistent disks, and cannot send outbound SMTP on ports 25/465/587. Free is for testing, not attendance data or password-reset email.
+- A disk-backed service is single-instance and deploys with brief downtime. To scale, use managed PostgreSQL + private S3-compatible storage + Redis and remove the service disk.
 
 ## Koyeb
 
 - Deploy the repository as a Docker service using the root Dockerfile.
 - Configure service HTTP port to match injected `PORT` (image defaults to 5000).
-- Set production secrets and storage paths. Koyeb local SSD is ephemeral.
-- Koyeb Volumes are currently public preview and limited by region and size; verify availability in the intended region and instance type. If unavailable, use external managed database and object storage.
-- Keep one instance while SQLite/local media remain in use.
+- Set production secrets, `DATABASE_URL`, `STORAGE_BACKEND=s3`, private S3 settings, and `RATELIMIT_STORAGE_URI` for production.
+- Koyeb local SSD is ephemeral. Volumes are public preview, currently restricted to Washington DC and Frankfurt, 1–10 GB, scale-one, and unavailable on Free/Eco instances. They are not available in Singapore.
+- For an India/Singapore deployment, use external managed PostgreSQL + object storage rather than depending on a Koyeb volume. Use a standard instance with at least 2 GB RAM for face recognition; the 512 MB free instance is not a production target.
 
 ## Railway
 
 - Deploy from GitHub; Railway uses the Dockerfile.
-- Attach a Volume to the service at `/data`.
-- Set `DATA_DIR=/data`, `UPLOADS_DIR=/data/uploads`, `QR_DIR=/data/qr_codes`, `FACES_DIR=/data/faces`.
-- Add `APP_ENV`, `SECRET_KEY`, and `JWT_SECRET_KEY` as service variables.
-- Volume mounts are runtime-only; do not rely on writing durable data during image build.
-- Keep one replica with SQLite.
+- For SQLite/local media, attach a Volume at `/data` and set `DATA_DIR=/data`, `UPLOADS_DIR=/data/uploads`, `QR_DIR=/data/qr_codes`, `FACES_DIR=/data/faces`.
+- Add `APP_ENV`, both secrets, `ADMIN_USERNAMES`, `PUBLIC_BASE_URL`, and `RATELIMIT_STORAGE_URI` as service variables.
+- Volume mounts are runtime-only; do not rely on writing durable data during image build. Volumes are not available with replicas.
+- For multi-instance deployment, use PostgreSQL + S3 + Redis and do not mount a local data volume.
 
 ## Fly.io
 
 - Create a volume in the same region as `primary_region`: `fly volumes create marksmart_data --region sin --size 1`.
 - Set secrets: `fly secrets set APP_ENV=production SECRET_KEY=<stable-secret> JWT_SECRET_KEY=<independent-secret>`.
 - Deploy with `fly deploy`; `fly.toml` mounts the volume at `/data`.
-- One volume attaches to one Machine and is not replicated. Keep one Machine for SQLite; use managed Postgres for multi-machine HA.
+- One volume attaches to one Machine and is not replicated. Keep one Machine for SQLite; use managed PostgreSQL + S3 + Redis for multi-Machine HA. Fly volumes are encrypted and snapshotted, but snapshots do not replace application backups.
 
 ## Hugging Face Spaces
 
@@ -85,18 +85,18 @@ A Docker Space can run the image for a demonstration. Use external managed persi
 
 Do not deploy the current complete repository as a Vercel project. Vercel Python Functions have a 500 MB uncompressed bundle limit and a 4.5 MB request/response payload limit; the app currently accepts up to 8 MB and depends on native dlib/OpenCV face processing. Its persistent SQLite/local media assumptions also do not fit serverless execution. A separately built static frontend could be hosted there after backend/storage separation.
 
-## Outstanding production work
+## Remaining production blockers
 
-1. Implement and test a PostgreSQL adapter and a safe SQLite-to-PostgreSQL migration.
-2. Implement S3-compatible object storage for student photos and generated QR assets, with authenticated access.
-3. Use shared Redis for rate limiting before multiple app instances.
-4. Add automated functional tests for auth, attendance uniqueness, uploads/ZIP extraction, database migrations and face matching.
-5. Review tracked generated artifacts and personal data. Back up/migrate before removing anything from Git history.
-6. Run real platform builds/deployments and capture image size, memory, disk and response-time measurements.
+1. **Server-side biometric liveness:** the attendance endpoint still trusts browser-supplied `liveness_passed` and `liveness_score`. These values can be forged by a crafted request. Face matching is server-side, but liveness is not. Do not use this as secure anti-spoofing until a server-verified challenge/response with frame sequences is implemented and tested.
+2. **Real provider integration:** PostgreSQL, Redis and S3 adapters need live integration tests against the exact provider/bucket/Redis instance selected for deployment. CI uses a PostgreSQL service but does not test provider IAM, TLS or S3 policies.
+3. **Backups:** `backup_database.py` creates ZIP archives that are not encrypted by the script. Store them only on encrypted disks or encrypt them with a managed KMS before off-host storage; restrict access and test restore procedures.
+4. **Sensitive tracked files:** `data/admins.xlsx` and `data/students.xlsx` remain tracked because they may contain the only copies of real records. The repo is public. The owner must make it private and arrange verified backup/migration before removing these files from Git tracking/history. QR PNG artifacts were removed from this branch, but remain in `main` and prior Git history until an authorized merge/history cleanup.
+5. **End-to-end face verification:** CI exercises app startup, QR token validation, attendance idempotency, student-list redaction, image rejection and local storage writes, but it does not validate face matching against real enrollment images or spoofing resistance.
+6. **Live platform deploys and sizing:** no Koyeb, Render, Railway, Fly.io or VPS deployment was run. Capture image size, cold-start time, peak RSS, CPU, disk usage and latency on the target hardware before choosing a smaller instance.
 
 ## Verification status
 
-Source files and platform documentation were inspected. No cloud deployment credentials, local checkout or Docker daemon were available in this environment. Therefore no live deploy, Docker build, package installation, or end-to-end runtime test is claimed.
+Five dependency-light security/SQLite helper tests were run in an isolated local harness and passed. The repository's GitHub Actions workflow adds Python compilation, dependency audit, SQLite tests, PostgreSQL tests, a Docker build and runtime smoke tests; the latest runs were still queued at the time of this report. No Docker daemon, cloud credentials, managed PostgreSQL/Redis/S3 service, or real biometric test set was available in this environment. Therefore no full Docker build, full dependency install, live PostgreSQL/S3 integration, or production deployment is claimed.
 
 ## Database backends and migration
 
@@ -110,7 +110,7 @@ Source files and platform documentation were inspected. No cloud deployment cred
 - The application creates missing tables and indexes at startup; it does not drop existing tables or records.
 - Install/enable Redis and set `RATELIMIT_STORAGE_URI=rediss://...` for multiple replicas.
 - Set `ADMIN_USERNAMES` to a comma-separated allowlist of admin login usernames. Admin-only APIs deny access when the allowlist is empty.
-- PostgreSQL support is implemented through a compatibility adapter for the existing qmark SQL. It must pass the PostgreSQL CI job before being treated as verified.
+- PostgreSQL support is implemented through a compatibility adapter for the existing qmark SQL. The PostgreSQL CI job is queued; do not treat it as verified until the job completes successfully.
 
 ### Non-destructive SQLite to PostgreSQL migration
 
@@ -146,7 +146,7 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and
 
 - Set `BACKUP_DIR` to a persistent, access-controlled location.
 - Run `python backup_database.py` on a schedule. SQLite uses the online backup API; PostgreSQL requires `pg_dump` installed in PATH. Local or S3 media is included in the archive.
-- Backups contain student records and biometric material. Encrypt archives at rest, restrict access, store an off-site copy, and test restores periodically.
+- Backups contain student records and biometric material. `backup_database.py` writes an unencrypted ZIP archive; only store it on an encrypted volume or encrypt it with a managed KMS before off-site storage. Restrict access and test restores periodically.
 - For PostgreSQL restore, extract the `.dump` file and use `pg_restore --clean --if-exists` only against a separately prepared restore database. Do not run destructive restore commands against production without an approved recovery plan.
 
 ## Configuration checklist
