@@ -88,7 +88,7 @@ def migrate_attendance():
         if success:
             count += 1
         else:
-            print(f"Error migrating attendance record for {enroll_no}")
+            print(f"Error migrating attendance record for {enroll_no}: {message}")
     
     return count
 
@@ -145,7 +145,7 @@ def migrate_feedback():
         if success:
             count += 1
         else:
-            print(f"Error migrating feedback from {name}")
+            print(f"Error migrating feedback from {name}: {message}")
     
     return count
 
