@@ -37,6 +37,6 @@ def verify_password(password, password_hash):
     try:
         return bcrypt.checkpw(password.encode('utf-8'), password_hash.encode('utf-8'))
     except Exception as e:
-        logger.error(f"Error verifying password: {str(e)}", exc_info=True)
+        logger.error("Password verification failed: %s", type(e).__name__)
         return False
 
