@@ -39,6 +39,10 @@ Place Nginx/Caddy in front of the service for TLS. If there is exactly one trust
 ## Reverse proxy example (Nginx)
 
 ```nginx
+# Place this log format inside the Nginx http{} block. It intentionally omits
+# request URI, query strings and client IPs (QR tokens must not enter access logs).
+log_format marksmart_safe '$status $body_bytes_sent $request_time';
+
 server {
     listen 80;
     server_name attendance.example.com;
@@ -50,6 +54,7 @@ server {
     server_name attendance.example.com;
     # Configure certificate paths and modern TLS policy here.
     client_max_body_size 8m;
+    access_log /var/log/nginx/marksmart_access.log marksmart_safe;
     location / {
         proxy_pass http://127.0.0.1:5000;
         proxy_set_header Host $host;
