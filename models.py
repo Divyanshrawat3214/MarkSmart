@@ -11,7 +11,7 @@ from PIL import Image
 import pandas as pd
 import numpy as np
 
-from database import get_db, encode_embedding, decode_embedding
+from database import get_db, encode_embedding, decode_embedding, is_postgres
 
 logger = logging.getLogger(__name__)
 
