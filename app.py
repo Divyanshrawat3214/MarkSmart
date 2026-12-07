@@ -183,6 +183,8 @@ def validate_image_file(path):
         return True
     except Exception:
         return False
+
+
 def allowed_file(filename):
     """Check if file extension is allowed"""
     if not filename or '.' not in filename:
@@ -224,7 +226,7 @@ def verify_qr_token(token):
         return None
 
 @main_bp.route('/dashboard')
-@login_required
+@admin_required
 def dashboard():
     """Main dashboard"""
     return render_template('dashboard.html')
@@ -484,7 +486,7 @@ def verify_attendance():
     })
 
 @main_bp.route('/api/students', methods=['GET'])
-@login_required
+@admin_required
 def get_students():
     """Get all students"""
     try:
@@ -499,7 +501,7 @@ def get_students():
         return jsonify({'status': 'error', 'message': 'Failed to retrieve students'}), 500
 
 @main_bp.route('/api/students/add', methods=['POST'])
-@login_required
+@admin_required
 def add_student():
     """Add new student"""
     try:
@@ -553,7 +555,7 @@ def add_student():
         return jsonify({'status': 'error', 'message': 'Failed to add student'}), 500
 
 @main_bp.route('/api/students/edit/<enroll_no>', methods=['POST'])
-@login_required
+@admin_required
 def edit_student(enroll_no):
     """Edit student"""
     try:
@@ -602,7 +604,7 @@ def edit_student(enroll_no):
         return jsonify({'status': 'error', 'message': 'Failed to edit student'}), 500
 
 @main_bp.route('/api/students/delete/<enroll_no>', methods=['POST'])
-@login_required
+@admin_required
 def delete_student(enroll_no):
     """Delete student"""
     try: 
@@ -616,7 +618,7 @@ def delete_student(enroll_no):
         return jsonify({'status': 'error', 'message': 'Failed to delete student'}), 500
 
 @main_bp.route('/api/students/bulk_upload', methods=['POST'])
-@login_required
+@admin_required
 def bulk_upload_students():
     """Bulk upload students with archive validation and guaranteed temp cleanup."""
     excel_file = request.files.get('excel_file')
@@ -747,7 +749,7 @@ def bulk_upload_students():
         return jsonify({'status': 'error', 'message': 'Error processing file. Please check the format and try again.'}), 500
 
 @main_bp.route('/api/attendance', methods=['GET'])
-@login_required
+@admin_required
 def get_attendance():
     """Get attendance records with optional filters"""
     try:
@@ -783,7 +785,7 @@ def get_attendance():
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/today', methods=['GET'])
-@login_required
+@admin_required
 def get_today_attendance():
     """Get today's attendance"""
     try:
@@ -794,7 +796,7 @@ def get_today_attendance():
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/delete/<int:index>', methods=['POST'])
-@login_required
+@admin_required
 def delete_attendance(index):
     """Delete attendance record by index"""
     try:
@@ -808,7 +810,7 @@ def delete_attendance(index):
         return jsonify({'status': 'error', 'message': 'Failed to delete'}), 500
 
 @main_bp.route('/api/attendance/export', methods=['GET'])
-@login_required
+@admin_required
 def export_attendance():
     """Export attendance to Excel"""
     try:
@@ -838,7 +840,7 @@ def export_attendance():
         return jsonify({'status': 'error', 'message': 'Failed to export'}), 500
 
 @main_bp.route('/api/dashboard/stats', methods=['GET'])
-@login_required
+@admin_required
 def dashboard_stats():
     """Get dashboard statistics"""
     try:
@@ -877,7 +879,7 @@ def dashboard_stats():
         return jsonify({'status': 'error', 'message': 'Failed to compute stats'}), 500
 
 @main_bp.route('/feedback', methods=['GET', 'POST'])
-@login_required
+@admin_required
 def feedback():
     """Feedback page"""
     if request.method == 'POST':
