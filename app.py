@@ -634,7 +634,7 @@ def delete_student(enroll_no):
 def bulk_upload_students():
     """Bulk upload students with archive validation and guaranteed temp cleanup."""
     excel_file = request.files.get('excel_file')
-    if not excel_file or not excel_file.filename or not excel_file.filename.lower().endswith('.xlsx'):
+    if not excel_file or not excel_file.filename or not excel_file.filename.lower().endswith(('.xlsx', '.xls')):
         return jsonify({'status': 'error', 'message': 'A valid Excel file is required'}), 400
 
     uploads_dir = os.path.abspath(config.UPLOADS_DIR)
@@ -646,9 +646,11 @@ def bulk_upload_students():
         # TemporaryDirectory removes the Excel, ZIP and extracted staging files
         # on every return path, including malformed archives and exceptions.
         with tempfile.TemporaryDirectory(prefix='marksmart-bulk-') as work_dir:
-            excel_path = os.path.join(work_dir, 'students.xlsx')
+            excel_extension = '.xls' if excel_file.filename.lower().endswith('.xls') else '.xlsx'
+            excel_path = os.path.join(work_dir, 'students' + excel_extension)
             excel_file.save(excel_path)
-            df = pd.read_excel(excel_path, engine='openpyxl')
+            excel_engine = 'xlrd' if excel_extension == '.xls' else 'openpyxl'
+            df = pd.read_excel(excel_path, engine=excel_engine)
             required_columns = {'enroll_no', 'name', 'class'}
             if not required_columns.issubset(set(df.columns)):
                 return jsonify({'status': 'error', 'message': 'Excel must contain enroll_no, name and class columns'}), 400
