@@ -550,6 +550,7 @@ def add_student():
             class_name=class_name,
             photo_filename=filename,
             face_embedding=face_embedding,
+            email=email or None,
             metadata=metadata
         )
         
@@ -609,6 +610,10 @@ def edit_student(enroll_no):
         )
         
         if success:
+            if 'email' in request.form:
+                with get_db() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute('UPDATE students SET email = ? WHERE enroll_no = ?', (email or None, enroll_no))
             return jsonify({'status': 'success', 'message': message})
         else:
             return jsonify({'status': 'error', 'message': message}), 400
