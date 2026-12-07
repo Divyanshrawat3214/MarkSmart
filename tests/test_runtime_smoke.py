@@ -29,7 +29,7 @@ class RuntimeSmokeTests(unittest.TestCase):
         from database import get_db
         enroll = 'ci-' + uuid.uuid4().hex
         date = '2099-01-01'
-        first = AttendanceModel.add(enroll, 'CI Student', date, '10:00:00', '0', '0', 1.0)
+        first = AttendanceModel.add_once(enroll, 'CI Student', date, '10:00:00', '0', '0', 1.0)
         second = AttendanceModel.add(enroll, 'CI Student', date, '10:00:01', '0', '0', 1.0)
         try:
             self.assertTrue(first[0], first[1])
