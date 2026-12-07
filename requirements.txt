@@ -19,3 +19,4 @@ gunicorn==21.2.0
 google-generativeai==0.3.2
 psycopg2-binary==2.9.10
 redis==5.2.1
+boto3==1.35.99
