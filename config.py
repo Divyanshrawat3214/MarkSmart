@@ -59,6 +59,8 @@ if LOG_FILE:
         os.makedirs(log_dir, exist_ok=True)
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_ALLOW_ATTENDANCE_DATA = os.environ.get("GEMINI_ALLOW_ATTENDANCE_DATA", "false").lower() == "true"
 ADMIN_USERNAMES = [u.strip().lower() for u in os.environ.get("ADMIN_USERNAMES", "").split(",") if u.strip()]
 ADMIN_DEPARTMENT_CODE = os.environ.get("ADMIN_DEPARTMENT_CODE", "").strip()
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
