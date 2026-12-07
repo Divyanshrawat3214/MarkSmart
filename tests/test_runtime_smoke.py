@@ -20,7 +20,7 @@ class RuntimeSmokeTests(unittest.TestCase):
 
     def test_https_redirect_uses_canonical_origin_not_host_header(self):
         import config
-        response = self.client.get('/healthz', base_url='http://attacker.example')
+        response = self.client.get('/auth', base_url='http://attacker.example')
         self.assertEqual(response.status_code, 308)
         self.assertTrue(response.headers['Location'].startswith(config.PUBLIC_BASE_URL + '/'))
         self.assertNotIn('attacker.example', response.headers['Location'])
