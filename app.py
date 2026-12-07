@@ -49,8 +49,14 @@ if config.PROXY_FIX_HOPS > 0:
 
 @app.get('/healthz')
 def healthz():
-    # Lightweight process health check; does not run expensive face recognition.
-    return jsonify({'status': 'ok'}), 200
+    # Lightweight readiness check: verify DB connectivity, never run face recognition.
+    try:
+        with get_db() as conn:
+            conn.cursor().execute('SELECT 1')
+        return jsonify({'status': 'ok'}), 200
+    except Exception as exc:
+        app.logger.error('Health check database probe failed: %s', type(exc).__name__)
+        return jsonify({'status': 'unavailable'}), 503
 app.config['SECRET_KEY'] = config.SECRET_KEY
 app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
 app.config['SESSION_COOKIE_HTTPONLY'] = config.SESSION_COOKIE_HTTPONLY
