@@ -137,7 +137,7 @@ def set_security_headers(response):
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.datatables.net; "
             "img-src 'self' data: https:; "
             "font-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; "
-            "connect-src 'self'; "
+            "connect-src 'self' https://cdn.jsdelivr.net https://raw.githubusercontent.com; "
             "frame-ancestors 'none';"
         )
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
