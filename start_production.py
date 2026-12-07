@@ -14,7 +14,7 @@ import platform
 
 def check_environment():
     """Check if required environment variables are set"""
-    required_vars = ['SECRET_KEY', 'JWT_SECRET_KEY']
+    required_vars = ['SECRET_KEY', 'JWT_SECRET_KEY', 'ADMIN_USERNAMES', 'PUBLIC_BASE_URL']
     missing = []
     
     for var in required_vars:
@@ -56,7 +56,7 @@ def generate_secret_keys():
     print("\n" + "=" * 60)
     return secret_key, jwt_secret
 
-def start_waitress(host='0.0.0.0', port=5000, threads=4):
+def start_waitress(host='0.0.0.0', port=5000, threads=2):
     """Start server using Waitress (Windows compatible)"""
     try:
         # Import waitress separately so we only treat its ImportError
@@ -125,7 +125,9 @@ def start_gunicorn(host='0.0.0.0', port=5000, workers=4):
             'gunicorn',
             '-w', str(workers),
             '-b', f'{host}:{port}',
+            '--threads', '2',
             '--timeout', '120',
+            '--graceful-timeout', '30',
             '--access-logfile', '-',
             '--error-logfile', '-',
             'wsgi:app'
@@ -154,7 +156,7 @@ def main():
     # Get configuration
     host = os.environ.get('HOST', '0.0.0.0')
     port = int(os.environ.get('PORT', 5000))
-    workers = int(os.environ.get('WORKERS', 4))
+    workers = max(1, int(os.environ.get('WEB_CONCURRENCY', os.environ.get('WORKERS', 1))))
     
     # Choose server based on platform
     system = platform.system().lower()
