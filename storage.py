@@ -67,6 +67,7 @@ class LocalStorage:
             os.remove(path)
 
     def backup_media(self, destination):
+        os.makedirs(destination, exist_ok=True)
         for label, root in (("uploads", self.uploads_root), ("qr_codes", self.qr_root)):
             target = os.path.join(destination, label)
             if os.path.isdir(root):
@@ -124,6 +125,7 @@ class S3Storage:
         self.client.delete_object(Bucket=self.bucket, Key=self._key("qr_codes", filename))
 
     def backup_media(self, destination):
+        os.makedirs(destination, exist_ok=True)
         paginator = self.client.get_paginator("list_objects_v2")
         for prefix, label in (("uploads/", "uploads"), ("qr_codes/", "qr_codes")):
             for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
