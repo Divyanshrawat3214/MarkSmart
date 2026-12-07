@@ -17,7 +17,9 @@ jobs:
       - name: Compile Python sources
         run: python -m compileall -q .
       - name: Install minimal test dependencies
-        run: pip install numpy==1.26.4 psycopg2-binary==2.9.10
+        run: pip install numpy==1.26.4 psycopg2-binary==2.9.10 Pillow==13.0.0 pip-audit
+      - name: Audit pinned dependencies
+        run: pip-audit -r requirements.txt
       - name: Run unit tests with SQLite
         run: python -m unittest discover -s tests -v
 
@@ -79,6 +81,7 @@ jobs:
             sleep 2
           done
           curl --fail --silent http://127.0.0.1:5000/healthz
+          docker exec -e MARKSMART_RUNTIME_TESTS=1 marksmart-smoke python -m unittest discover -s tests -p test_runtime_smoke.py -v
           docker exec marksmart-smoke python -c "from database import get_db; c=get_db(); conn=c.__enter__(); row=conn.cursor().execute('SELECT 1 AS value').fetchone(); assert row['value']==1; c.__exit__(None,None,None)"
       - name: Show container logs on failure
         if: failure()
