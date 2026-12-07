@@ -84,7 +84,14 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM = os.environ.get("SMTP_FROM", "").strip()
 SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "true").lower() == "true"
 
+if STORAGE_BACKEND not in ("local", "s3"):
+    raise RuntimeError("STORAGE_BACKEND must be 'local' or 's3'")
+if STORAGE_BACKEND == "s3" and not S3_BUCKET:
+    raise RuntimeError("S3_BUCKET is required when STORAGE_BACKEND=s3")
+
 if IS_PRODUCTION:
+    if len(SECRET_KEY) < 32 or len(JWT_SECRET_KEY) < 32 or SECRET_KEY == JWT_SECRET_KEY:
+        raise RuntimeError("SECRET_KEY and JWT_SECRET_KEY must be independent secrets of at least 32 characters")
     if not ADMIN_USERNAMES:
         raise RuntimeError("ADMIN_USERNAMES must contain at least one allowlisted administrator in production")
     try:
