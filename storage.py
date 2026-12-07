@@ -66,6 +66,12 @@ class LocalStorage:
         if os.path.isfile(path):
             os.remove(path)
 
+    def backup_media(self, destination):
+        for label, root in (("uploads", self.uploads_root), ("qr_codes", self.qr_root)):
+            target = os.path.join(destination, label)
+            if os.path.isdir(root):
+                shutil.copytree(root, target, dirs_exist_ok=True)
+
 
 class S3Storage:
     is_remote = True
@@ -116,6 +122,22 @@ class S3Storage:
 
     def delete_qr(self, filename):
         self.client.delete_object(Bucket=self.bucket, Key=self._key("qr_codes", filename))
+
+    def backup_media(self, destination):
+        paginator = self.client.get_paginator("list_objects_v2")
+        for prefix, label in (("uploads/", "uploads"), ("qr_codes/", "qr_codes")):
+            for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix):
+                for item in page.get("Contents", []):
+                    key = item["Key"]
+                    relative = key[len(prefix):]
+                    if not relative or ".." in relative.split("/"):
+                        continue
+                    target = os.path.realpath(os.path.join(destination, label, relative))
+                    root = os.path.realpath(os.path.join(destination, label))
+                    if os.path.commonpath([root, target]) != root:
+                        continue
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    self.client.download_file(self.bucket, key, target)
 
 
 _storage = None
