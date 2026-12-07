@@ -30,7 +30,7 @@ Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` an
 
 Storage: `DATA_DIR`, `UPLOADS_DIR`, `QR_DIR`, `FACES_DIR`, `STORAGE_BACKEND=local|s3`; S3 mode also requires `S3_BUCKET` and private bucket credentials/configuration.
 
-Runtime: `HOST=0.0.0.0`, platform-provided `PORT` (default 5000), `WEB_CONCURRENCY=1`, `MAX_CONTENT_LENGTH`, `LOG_LEVEL`. Leave `LOG_FILE` unset in containers to log to stdout.
+Runtime: `HOST=0.0.0.0`, platform-provided `PORT` (default 5000), `WEB_CONCURRENCY=1`, and `INSTANCE_COUNT` set to the actual number of app instances, plus `MAX_CONTENT_LENGTH` and `LOG_LEVEL`. Leave `LOG_FILE` unset in containers to log to stdout.
 
 Optional: `DATABASE_URL` (PostgreSQL), `SMTP_HOST`/`SMTP_PORT`/`SMTP_USERNAME`/`SMTP_PASSWORD`/`SMTP_FROM`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_ALLOW_ATTENDANCE_DATA`, `ADMIN_DEPARTMENT_CODE`, `TRUSTED_ORIGINS`, and `PROXY_FIX_HOPS`. Gemini attendance-data sharing is disabled by default; when enabled, only pseudonymized aggregate statistics are sent, not names or enrollment numbers.
 
@@ -52,7 +52,7 @@ Back up the volume before upgrades. Never regenerate session/JWT secrets on ever
 - Set the environment paths in `render.yaml`; generated secret values are created for the service.
 - `render.yaml` selects `plan: standard` (1 CPU/2 GB RAM) because the native face-recognition stack is memory intensive, and mounts a paid disk at `/var/data`.
 - Free web services have ephemeral filesystems, spin down after 15 minutes idle, cannot attach persistent disks, and cannot send outbound SMTP on ports 25/465/587. Free is for testing, not attendance data or password-reset email.
-- A disk-backed service is single-instance and deploys with brief downtime. To scale, use managed PostgreSQL + private S3-compatible storage + Redis and remove the service disk.
+- A disk-backed service is single-instance and deploys with brief downtime. To scale, set `INSTANCE_COUNT` to the actual replica count and use managed PostgreSQL + private S3-compatible storage + Redis; remove the service disk.
 
 ## Koyeb
 
