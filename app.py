@@ -1208,6 +1208,11 @@ def unified_auth_api():
             enroll_no = username
 
             if mode == "register":
+                return jsonify({
+                    "status": "error",
+                    "message": "Student activation requires an administrator-preloaded record and email verification.",
+                    "redirect": url_for("main.student_register"),
+                }), 403
                 existing = StudentModel.get_by_enroll(enroll_no)
                 if existing and existing.get("password_hash"):
                     return jsonify({"status": "error", "message": "Already registered"}), 400
@@ -1283,7 +1288,7 @@ def unified_auth_api():
             return jsonify({"status": "error", "message": "Invalid department code"}), 401
 
         if mode == "register":
-            blocked_usernames = ["admin", "administrator", "root", "system", "service", "support"]
+            blocked_usernames = ["admin", "administrator", "root", "system", "service", "support"] + config.ADMIN_USERNAMES
             if username.lower() in blocked_usernames: 
                 return jsonify({"status": "error", "message": "Username not allowed"}), 400
 
