@@ -63,7 +63,7 @@ def login():
                     current_app.logger.warning("Administrator login rejected: invalid credentials")
                     flash('Invalid username or password.', 'error')
             except Exception as e:
-                current_app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
+                current_app.logger.error("%s: %s", "Error checking password", type(e).__name__)
                 flash('Authentication error. Please try again.', 'error')
         else:
             current_app.logger.warning("Administrator login rejected: account not found")
@@ -109,7 +109,7 @@ def settings():
                         flash('Current password is incorrect.', 'error')
                         return render_template('settings.html')
                 except Exception as e:
-                    current_app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
+                    current_app.logger.error("%s: %s", "Error checking password", type(e).__name__)
                     flash('Error verifying current password.', 'error')
                     return render_template('settings.html')
             
@@ -145,7 +145,7 @@ def settings():
                         flash('Current password is incorrect.', 'error')
                         return render_template('settings.html')
                 except Exception as e:
-                    current_app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
+                    current_app.logger.error("%s: %s", "Error checking password", type(e).__name__)
                     flash('Error verifying current password.', 'error')
                     return render_template('settings.html')
             
@@ -266,7 +266,7 @@ def forgot_password():
         if user and mail_ready:
             reset_token = serializer.dumps({'email': email, 'password_hash': user.get('password_hash')})
             reset_url = url_for("auth.forgot_password", token=reset_token, _external=True,
-                                _scheme="https" if config.IS_PRODUCTION else None)
+                                **({"_scheme": "https"} if config.IS_PRODUCTION else {}))
             message = EmailMessage()
             message["Subject"] = "MarkSmart password reset"
             message["From"] = config.SMTP_FROM
