@@ -388,18 +388,13 @@ class AttendanceModel:
             logger.error("%s: %s", "Error fetching attendance for date {date_str}", type(e).__name__)
             return []
     
-    @staticmethod
+        @staticmethod
     def get_today() -> List[Dict[str, Any]]:
-        """
-        Get today's attendance records
-        
-        Returns:
-            List of today's attendance records
-        """
+        """Get today's attendance records."""
         today = datetime.now().strftime('%Y-%m-%d')
         return AttendanceModel.get_by_date(today)
-    
-       @staticmethod
+
+    @staticmethod
     def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
             longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
         """Atomically add one attendance record per student per day."""
@@ -427,13 +422,15 @@ class AttendanceModel:
                 )
             logger.info("Attendance record added successfully")
             return True, "Attendance record added successfully"
-        except (ValueError, TypeError) as exc:
-            logger.warning("Attendance data rejected: %s", type(exc).__name__)
+        except (ValueError, TypeError):
+            logger.warning("Attendance data rejected due to invalid value")
             return False, "Invalid attendance data"
         except Exception as exc:
             logger.error("Attendance insert failed: %s", type(exc).__name__)
             return False, "Unable to save attendance"
-def delete_by_index(index: int) -> Tuple[bool, str]:
+
+    @staticmethod
+    def delete_by_index(index: int) -> Tuple[bool, str]:
         """
         Delete attendance record by index (ordered by date DESC, time DESC)
         
