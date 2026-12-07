@@ -46,7 +46,7 @@ PREFERRED_URL_SCHEME = "https" if IS_PRODUCTION else "http"
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "5000"))
 WORKERS = max(1, int(os.environ.get("WEB_CONCURRENCY", os.environ.get("WORKERS", "1"))))
-INSTANCE_COUNT = max(1, int(os.environ.get("INSTANCE_COUNT", "1"))))
+INSTANCE_COUNT = max(1, int(os.environ.get("INSTANCE_COUNT", "1")) )
 PROXY_FIX_HOPS = max(0, int(os.environ.get("PROXY_FIX_HOPS", "1" if IS_PRODUCTION else "0")))
 
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
