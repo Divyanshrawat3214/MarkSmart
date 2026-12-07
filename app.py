@@ -301,13 +301,10 @@ def verify_attendance():
         supplied_origin = request.headers.get('Origin') or request.headers.get('Referer', '')
         try:
             parsed_origin = urlsplit(supplied_origin)
-            parsed_request = urlsplit(request.host_url)
-            trusted = set(getattr(config, 'TRUSTED_ORIGINS', []))
+            trusted = {value.rstrip('/').lower() for value in getattr(config, 'TRUSTED_ORIGINS', [])}
+            trusted.add(config.PUBLIC_BASE_URL.rstrip('/').lower())
             normalized_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}".lower()
-            same_host = parsed_origin.netloc.lower() == parsed_request.netloc.lower()
-            allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and (
-                same_host or normalized_origin in trusted
-            )
+            allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and normalized_origin in trusted
         except (TypeError, ValueError):
             allowed_origin = False
         if not allowed_origin:
