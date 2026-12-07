@@ -66,20 +66,22 @@ Back up the volume before upgrades. Never regenerate session/JWT secrets on ever
 
 - Deploy from GitHub; Railway uses the Dockerfile.
 - For SQLite/local media, attach a Volume at `/data` and set `DATA_DIR=/data`, `UPLOADS_DIR=/data/uploads`, `QR_DIR=/data/qr_codes`, `FACES_DIR=/data/faces`.
-- Add `APP_ENV`, both secrets, `ADMIN_USERNAMES`, `PUBLIC_BASE_URL`, and `RATELIMIT_STORAGE_URI` as service variables.
+- Add `APP_ENV`, both secrets, `ADMIN_USERNAMES`, `PUBLIC_BASE_URL`, and `RATELIMIT_STORAGE_URI` as service variables. Use a Redis service/connection for `RATELIMIT_STORAGE_URI`; only set `ALLOW_IN_MEMORY_RATE_LIMITS=true` if intentionally running one process and one replica.
 - Volume mounts are runtime-only; do not rely on writing durable data during image build. Volumes are not available with replicas.
 - For multi-instance deployment, use PostgreSQL + S3 + Redis and do not mount a local data volume.
 
 ## Fly.io
 
 - Create a volume in the same region as `primary_region`: `fly volumes create marksmart_data --region sin --size 1`.
-- Set secrets: `fly secrets set APP_ENV=production SECRET_KEY=<stable-secret> JWT_SECRET_KEY=<independent-secret>`.
+- Change `app` in `fly.toml` to a globally unique Fly app name before the first deploy.
+- Set secrets: `fly secrets set APP_ENV=production SECRET_KEY=<stable-secret> JWT_SECRET_KEY=<independent-secret> ADMIN_USERNAMES=<admin-usernames> PUBLIC_BASE_URL=https://<your-domain> RATELIMIT_STORAGE_URI=rediss://<redis-url>`.
+- If using PostgreSQL and S3 instead of the local volume, also set `DATABASE_URL`, `STORAGE_BACKEND=s3`, `S3_BUCKET`, and provider credentials/endpoint.
 - Deploy with `fly deploy`; `fly.toml` mounts the volume at `/data`.
 - One volume attaches to one Machine and is not replicated. Keep one Machine for SQLite; use managed PostgreSQL + S3 + Redis for multi-Machine HA. Fly volumes are encrypted and snapshotted, but snapshots do not replace application backups.
 
 ## Hugging Face Spaces
 
-A Docker Space can run the image for a demonstration. Use external managed persistence and Space secrets. Free hardware sleeps after inactivity and local disk is not persistent. Keep the Space private and do not store real student biometrics on ephemeral storage.
+A Docker Space can run the image for a demonstration. Configure `APP_ENV`, both secrets, `ADMIN_USERNAMES`, `PUBLIC_BASE_URL`, and a shared Redis URL; use external PostgreSQL and private S3-compatible storage. Free hardware sleeps after inactivity and local disk is not persistent. Keep the Space private and do not store real student biometrics on ephemeral storage.
 
 ## Vercel
 
@@ -147,6 +149,10 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and
 - Set `BACKUP_DIR` to a persistent, access-controlled location.
 - Run `python backup_database.py` on a schedule. SQLite uses the online backup API; PostgreSQL requires `pg_dump` installed in PATH. Local or S3 media is included in the archive.
 - Backups contain student records and biometric material. `backup_database.py` writes an unencrypted ZIP archive; only store it on an encrypted volume or encrypt it with a managed KMS before off-site storage. Restrict access and test restores periodically.
+
+SQLite restore: stop the application, preserve a copy of the current database/media, extract the backup into a separate staging directory, verify the restored `marksmart.db` with SQLite integrity checks, then replace `DATA_DIR/marksmart.db` and restore media into the configured storage backend. Restart and verify student counts, face matching and attendance reads before reopening writes. Never restore over the only copy of production data.
+
+PostgreSQL restore: restore the custom-format `.dump` into a separate recovery database first with `pg_restore --no-owner --dbname="$RECOVERY_DATABASE_URL" <file.dump>`, compare table counts and test app reads/writes, then perform an approved cutover. Do not use `--clean` against the production database without a reviewed recovery plan. Media restore from the archive must also be completed and verified before switching traffic.
 - For PostgreSQL restore, extract the `.dump` file and use `pg_restore --clean --if-exists` only against a separately prepared restore database. Do not run destructive restore commands against production without an approved recovery plan.
 
 ## Configuration checklist
