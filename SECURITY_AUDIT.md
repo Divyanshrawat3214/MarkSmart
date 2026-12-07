@@ -40,7 +40,7 @@ The attendance endpoint still receives \`liveness_passed=true\` and \`liveness_s
 
 ### Deployment and runtime verification
 
-No live deployment was performed. The GitHub Actions workflow was created, but the available workflow-run status remained queued and no completed job logs or conclusions were returned during this audit. Therefore:
+No live deployment was performed. The current-head GitHub Actions run (47926002648) is queued; no completed job logs or conclusions were returned during this audit. Therefore:
 - Docker image build: not verified
 - Full dependency installation: not verified
 - Flask/Gunicorn startup: not verified
@@ -50,7 +50,7 @@ No live deployment was performed. The GitHub Actions workflow was created, but t
 - Attendance/face-recognition/QR end-to-end flows: not verified
 - Koyeb, Render, Railway, Fly.io and VPS deployments: not verified
 
-The CI workflow now contains SQLite tests, PostgreSQL tests and a Docker build job. A queued workflow is not a passing test.
+The CI workflow now contains Python compilation, SQLite tests, PostgreSQL tests, a Docker image build and a container smoke test for Flask startup and SQLite connectivity. A queued workflow is not a passing test.
 
 ## Required production environment
 
