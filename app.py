@@ -144,19 +144,22 @@ def set_security_headers(response):
 # Force HTTPS in production
 @app.before_request
 def force_https():
-    """Force HTTPS redirection in production"""
-    if config.IS_PRODUCTION and not request.is_secure:
-        host = request.host.split(':', 1)[0]
-        if host in ('localhost', '127.0.0.1'):
-            return None
-
-        if request.headers.get('X-Forwarded-Proto') == 'https':
-            return None
-
-        url = request.url.replace('http://', 'https://', 1)
-        return redirect(url, code=301)
+    """Redirect to the configured canonical HTTPS origin without trusting Host."""
+    if not config.IS_PRODUCTION or request.is_secure:
+        return None
+    if request.host.split(":", 1)[0].lower() in ("localhost", "127.0.0.1"):
+        return None
+    base_url = getattr(config, "PUBLIC_BASE_URL", "").rstrip("/")
+    if not base_url.startswith("https://"):
+        app.logger.error("HTTPS redirect blocked because PUBLIC_BASE_URL is not configured")
+        return "Canonical HTTPS origin is not configured", 503
+    path = request.full_path
+    if path.endswith("?"):
+        path = path[:-1]
+    return redirect(base_url + path, code=308)
 
 # Main blueprint for dashboard routes
+
 main_bp = Blueprint('main', __name__)
 
 def admin_required(f):
