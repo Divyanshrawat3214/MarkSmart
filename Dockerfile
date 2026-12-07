@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV APP_ENV=production
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends libopenblas0 liblapack3 libglib2.0-0 libgomp1 && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 appuser && mkdir -p /data && chown -R appuser:appuser /data /app
+RUN apt-get update && apt-get install -y --no-install-recommends libopenblas0 liblapack3 libglib2.0-0 libgomp1 gosu && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 appuser && mkdir -p /data && chown -R appuser:appuser /data /app
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser . .
 USER appuser
