@@ -1,5 +1,5 @@
 """
-Migration script to migrate data from Excel files to SQLite database
+Migration script to migrate data from Excel files to the configured database
 Run this once to migrate existing data
 """
 import os
@@ -88,7 +88,7 @@ def migrate_attendance():
         if success:
             count += 1
         else:
-            print(f"Error migrating attendance record for {enroll_no}: {message}")
+            print(f"Error migrating attendance record for {enroll_no}: {result_message}")
     
     return count
 
@@ -152,7 +152,7 @@ def migrate_feedback():
 def main():
     """Main migration function"""
     print("=" * 60)
-    print("MarkSmart - Excel to SQLite Migration")
+    print("MarkSmart - Excel to Database Migration")
     print("=" * 60)
     print()
     
@@ -184,7 +184,7 @@ def main():
     print("=" * 60)
     print()
     print("Note: Excel files are kept as backup. You can delete them after verifying the migration.")
-    print("Database file: data/marksmart.db")
+    print("Database backend: configured DATABASE_URL or local SQLite")
 
 if __name__ == '__main__':
     main()
