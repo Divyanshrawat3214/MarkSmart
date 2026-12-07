@@ -43,6 +43,7 @@ def start_gunicorn(host, port, workers=1):
         '--timeout', '120',
         '--graceful-timeout', '30',
         '--access-logfile', '-',
+        '--access-logformat', '%(s)s %(b)s %(D)s',
         '--error-logfile', '-',
     ]
     gunicorn_app.run()
