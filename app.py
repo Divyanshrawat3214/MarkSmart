@@ -529,6 +529,9 @@ def add_student():
         filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
         photo_path = os.path.join(uploads_dir, filename)
         photo.save(photo_path)
+        if not validate_image_file(photo_path):
+            os.remove(photo_path)
+            return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
         
         face_embedding = compute_face_embedding(photo_path)
         if face_embedding is None:
@@ -579,6 +582,9 @@ def edit_student(enroll_no):
             filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
             photo_path = os.path.join(uploads_dir, filename)
             photo.save(photo_path)
+            if not validate_image_file(photo_path):
+                os.remove(photo_path)
+                return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
             photo_filename = filename
             face_embedding = compute_face_embedding(photo_path)
             
@@ -658,7 +664,7 @@ def bulk_upload_students():
                             raise ValueError('ZIP contains too many files')
                         total_size = 0
                         for info in members:
-                            raw_name = info.filename.replace('\\\\', '/')
+                            raw_name = info.filename.replace('\\', '/')
                             normalized = posixpath.normpath(raw_name)
                             if not safe_archive_member(info) or normalized in ('.', '..'):
                                 raise ValueError('ZIP contains an unsafe file path')
