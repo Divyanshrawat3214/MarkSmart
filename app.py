@@ -104,7 +104,7 @@ def load_user(user_id):
             if user: 
                 return User(user_id)
     except Exception as e:
-        app.logger.error(f"Error loading user: {str(e)}")
+        app.logger.error("%s: %s", "Error loading user", type(e).__name__, exc_info=not config.IS_PRODUCTION)
     return None
 
 # Add security headers middleware
@@ -169,7 +169,7 @@ def admin_required(f):
         username = current_user.username.lower()
         admin_usernames = getattr(config, 'ADMIN_USERNAMES', [])
         if not admin_usernames or username not in admin_usernames:
-            app.logger.warning(f"Non-admin user '{current_user.username}' attempted admin endpoint")
+            app.logger.warning("Non-administrator attempted an administrator-only endpoint")
             return jsonify({'status': 'error', 'message': 'Admin access required'}), 403
         
         return f(*args, **kwargs)
@@ -267,7 +267,7 @@ def generate_qr():
                 'expires_in': expiry_minutes * 60
             })
         except Exception as e:
-            app.logger.error(f"Error generating QR code: {str(e)}")
+            app.logger.error("%s: %s", "Error generating QR code", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Failed to generate QR code'}), 500
     
     return render_template('qr_generate.html')
@@ -309,7 +309,7 @@ def verify_attendance():
     
     token = request.form.get('token')
     if not token:
-        app.logger.warning(f"Attendance verification attempt without token from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request missing QR token")
         return jsonify({'status': 'error', 'message': 'No token provided'}), 400
     
     payload = verify_qr_token(token)
@@ -326,7 +326,7 @@ def verify_attendance():
     longitude = request.form.get('longitude')
     
     if not latitude or not longitude:
-        app.logger.warning(f"Attendance verification without location from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request missing location")
         return jsonify({'status': 'error', 'message': 'Location is required to mark attendance'}), 400
     
     try:
@@ -342,7 +342,7 @@ def verify_attendance():
         latitude = str(latitude_float)
         longitude = str(longitude_float)
     except (ValueError, TypeError):
-        app.logger.warning(f"Non-numeric location values from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request contained invalid location values")
         return jsonify({'status': 'error', 'message': 'Invalid location format'}), 400
     
     file = request.files.get('photo')
@@ -365,7 +365,7 @@ def verify_attendance():
         if img is None:
             return jsonify({'status': 'error', 'message': 'Could not decode image'}), 400
     except Exception as e:
-        app.logger.error(f"Error decoding image: {str(e)}")
+        app.logger.error("%s: %s", "Error decoding image", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Could not process image'}), 400
     
     height, width = img.shape[:2]
@@ -397,7 +397,7 @@ def verify_attendance():
                 'message': 'No face found in image. Please ensure your face is clearly visible and try again.'
             }), 400
     except Exception as e:
-        app.logger.error(f"Error during face detection: {str(e)}", exc_info=not config.IS_PRODUCTION)
+        app.logger.error("%s: %s", "Error during face detection", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Face detection error. Please try again.'}), 500
     
     try:
@@ -412,7 +412,7 @@ def verify_attendance():
         
         app.logger.info(f"Face verification: Found {len(student_embeddings)} embeddings")
     except Exception as e:
-        app.logger.error(f"Error retrieving student embeddings: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error retrieving student embeddings", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Database error. Please try again.'}), 500
     
     best_distance_overall = float('inf')
@@ -434,7 +434,7 @@ def verify_attendance():
                 best_match_name = student_names[min_idx]
         
         except Exception as ex:
-            app.logger.error(f"Error during face comparison: {str(ex)}", exc_info=not config.IS_PRODUCTION)
+            app.logger.error("%s: %s", "Error during face comparison", type(ex).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({
                 'status': 'error',
                 'message': 'Face recognition error. Please try again.'
@@ -462,7 +462,7 @@ def verify_attendance():
                     'student_name': match_name
                 }), 200
     except Exception as e:
-        app.logger.error(f"Error checking attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error checking attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
     
     try:
         now = datetime.datetime.now()
@@ -479,7 +479,7 @@ def verify_attendance():
             liveness_score=liveness_score
         )
     except Exception as e:
-        app.logger.error(f"Error adding attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error adding attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to save attendance'}), 500
     
     return jsonify({
@@ -502,7 +502,7 @@ def get_students():
             student.pop('password_hash', None)
         return jsonify({'status': 'success', 'students': students})
     except Exception as e:
-        app.logger.error(f"Error retrieving students: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving students", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve students'}), 500
 
 @main_bp.route('/api/students/add', methods=['POST'])
@@ -666,7 +666,7 @@ def delete_student(enroll_no):
         else:
             return jsonify({'status': 'error', 'message': message}), 400
     except Exception as e:
-        app.logger.error(f"Error deleting student: {str(e)}")
+        app.logger.error("%s: %s", "Error deleting student", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to delete student'}), 500
 
 @main_bp.route('/api/students/bulk_upload', methods=['POST'])
@@ -841,7 +841,7 @@ def get_attendance():
         
         return jsonify({'status': 'success', 'records': records})
     except Exception as e:
-        app.logger.error(f"Error retrieving attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/today', methods=['GET'])
@@ -852,7 +852,7 @@ def get_today_attendance():
         records = AttendanceModel.get_today()
         return jsonify({'status': 'success', 'records': records, 'count': len(records)})
     except Exception as e:
-        app.logger.error(f"Error retrieving attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/delete/<int:index>', methods=['POST'])
@@ -866,7 +866,7 @@ def delete_attendance(index):
         else:
             return jsonify({'status': 'error', 'message': 'Record not found'}), 404
     except Exception as e:
-        app.logger.error(f"Error deleting attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error deleting attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to delete'}), 500
 
 @main_bp.route('/api/attendance/export', methods=['GET'])
@@ -896,7 +896,7 @@ def export_attendance():
         return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         as_attachment=True, download_name=filename)
     except Exception as e:
-        app.logger.error(f"Error exporting attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error exporting attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to export'}), 500
 
 @main_bp.route('/api/dashboard/stats', methods=['GET'])
@@ -935,7 +935,7 @@ def dashboard_stats():
             'monthly_stats': monthly_stats
         })
     except Exception as e:
-        app.logger.error(f"Error computing stats: {str(e)}")
+        app.logger.error("%s: %s", "Error computing stats", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to compute stats'}), 500
 
 @main_bp.route('/feedback', methods=['GET', 'POST'])
@@ -953,7 +953,7 @@ def feedback():
             FeedbackModel.add(name, message)
             return jsonify({'status': 'success', 'message': 'Feedback submitted'})
         except Exception as e:
-            app.logger.error(f"Error submitting feedback: {str(e)}")
+            app.logger.error("%s: %s", "Error submitting feedback", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Failed to submit feedback'}), 500
     
     return render_template('feedback.html')
@@ -1084,7 +1084,7 @@ def student_login():
             # FIX 2: Removed space after main.
             return jsonify({'status': 'success', 'message': 'Login successful', 'redirect': url_for('main.student_dashboard')})
         except Exception as e: 
-            app.logger.error(f"Error during login: {str(e)}")
+            app.logger.error("%s: %s", "Error during login", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Login failed'}), 500
     
     return render_template('student_login.html')
@@ -1118,7 +1118,7 @@ def student_required(f):
                     return jsonify({'status': 'error', 'message': 'Access required'}), 403
                 return redirect(url_for('main.student_login'))
         except Exception as e:
-            app.logger.error(f"Error in student_required: {str(e)}")
+            app.logger.error("%s: %s", "Error in student_required", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             if request.is_json:
                 return jsonify({'status': 'error', 'message': 'Access required'}), 403
             return redirect(url_for('main.student_login'))
@@ -1163,7 +1163,7 @@ def student_dashboard():
             }
         })
     except Exception as e:
-        app.logger.error(f"Error loading dashboard: {str(e)}")
+        app.logger.error("%s: %s", "Error loading dashboard", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to load'}), 500
 
 @app.route('/auth', methods=['GET'])
@@ -1316,13 +1316,13 @@ def unified_auth_api():
                     app.logger.warning("Administrator login rejected: invalid credentials")
                     return jsonify({"status": "error", "message": "Invalid credentials"}), 401
             except Exception as e:
-                app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
+                app.logger.error("%s: %s", "Error checking password", type(e).__name__, exc_info=not config.IS_PRODUCTION)
                 return jsonify({"status": "error", "message": "Auth error"}), 500
 
         app.logger.warning("Administrator login rejected: account not found")
         return jsonify({"status": "error", "message": "Invalid credentials"}), 401
     except Exception as e:
-        app.logger.error(f"Error in auth: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error in auth", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({"status": "error", "message": "Auth error"}), 500
 
 @main_bp.route('/admin/chatbot', methods=['GET'])
@@ -1382,7 +1382,7 @@ def chatbot_student_summary():
             'summary': summary
         })
     except Exception as e:
-        app.logger.error(f"Error in chatbot: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error in chatbot", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Chatbot error'}), 500
 
 # Register blueprint
@@ -1435,7 +1435,7 @@ def uploaded_file(filename):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
     except Exception as e: 
-        app.logger.error(f"Error serving file: {str(e)}")
+        app.logger.error("%s: %s", "Error serving file", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Not found'}), 404
 
 # Routes
@@ -1467,7 +1467,7 @@ def not_found_error(error):
 @app.errorhandler(500)
 def internal_error(error):
     """Handle 500"""
-    app.logger.error(f"Internal error: {str(error)}", exc_info=True)
+    app.logger.error("%s: %s", "Internal error", type(error).__name__, exc_info=not config.IS_PRODUCTION)
     if request.is_json:
         msg = 'Error occurred' if config.IS_PRODUCTION else str(error)
         return jsonify({'status': 'error', 'message': msg}), 500
@@ -1478,7 +1478,7 @@ def internal_error(error):
 @app.errorhandler(Exception)
 def handle_exception(error):
     """Handle all exceptions"""
-    app.logger.error(f"Exception: {str(error)}", exc_info=True)
+    app.logger.error("%s: %s", "Exception", type(error).__name__, exc_info=not config.IS_PRODUCTION)
     if request.is_json:
         msg = 'Error occurred' if config.IS_PRODUCTION else str(error)
         return jsonify({'status': 'error', 'message': msg}), 500
