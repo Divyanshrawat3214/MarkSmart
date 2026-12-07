@@ -14,6 +14,7 @@ import sys
 
 import psycopg2
 from psycopg2 import sql
+from database import init_database
 
 TABLES = ("users", "students", "attendance", "feedback")
 
@@ -63,6 +64,7 @@ def main():
     if not dsn.startswith(("postgres://", "postgresql://")):
         parser.error("Set DATABASE_URL to a PostgreSQL connection URL")
     try:
+        init_database()
         counts = migrate(args.source, dsn, args.dry_run)
         print(("Dry-run source row counts: " if args.dry_run else "Rows examined (conflicts skipped): ") + str(counts))
         print("Source SQLite database was not modified.")
