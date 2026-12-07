@@ -17,7 +17,7 @@ JWT_SECRET_KEY = _secret("JWT_SECRET_KEY")
 
 # Redirect writable paths to platform-mounted storage using environment variables.
 DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR", os.path.join(BASE_DIR, "data")))
-QR_DIR = os.path.abspath(os.environ.get("QR_DIR", os.path.join(BASE_DIR, "static", "qr_codes")))
+QR_DIR = os.path.abspath(os.environ.get("QR_DIR", os.path.join(DATA_DIR, "qr_codes")))
 UPLOADS_DIR = os.path.abspath(os.environ.get("UPLOADS_DIR", os.path.join(BASE_DIR, "uploads")))
 FACES_DIR = os.path.abspath(os.environ.get("FACES_DIR", os.path.join(DATA_DIR, "faces")))
 
