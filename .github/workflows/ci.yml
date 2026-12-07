@@ -55,3 +55,31 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build production Docker image
         run: docker build --pull -t marksmart:ci .
+      - name: Smoke test container startup and SQLite connectivity
+        shell: bash
+        run: |
+          docker run -d --name marksmart-smoke -p 5000:5000 \
+            -e APP_ENV=production \
+            -e SECRET_KEY=ci-only-session-secret \
+            -e JWT_SECRET_KEY=ci-only-jwt-secret \
+            -e ADMIN_USERNAMES=ciadmin \
+            -e PROXY_FIX_HOPS=0 \
+            -e DATA_DIR=/data \
+            -e UPLOADS_DIR=/data/uploads \
+            -e QR_DIR=/data/qr_codes \
+            -e FACES_DIR=/data/faces \
+            marksmart:ci
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:5000/healthz; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:5000/healthz
+          docker exec marksmart-smoke python -c "from database import get_db; c=get_db(); conn=c.__enter__(); row=conn.cursor().execute('SELECT 1 AS value').fetchone(); assert row['value']==1; c.__exit__(None,None,None)"
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs marksmart-smoke || true
+      - name: Stop smoke-test container
+        if: always()
+        run: docker rm -f marksmart-smoke || true
