@@ -12,6 +12,7 @@ primary_region = "sin"
   QR_DIR = "/data/qr_codes"
   FACES_DIR = "/data/faces"
   WEB_CONCURRENCY = "1"
+  INSTANCE_COUNT = "1"
 
 [http_service]
   internal_port = 5000
