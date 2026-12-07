@@ -63,6 +63,9 @@ jobs:
             -e SECRET_KEY=ci-only-session-secret \
             -e JWT_SECRET_KEY=ci-only-jwt-secret \
             -e ADMIN_USERNAMES=ciadmin \
+            -e PUBLIC_BASE_URL=https://marksmart.example.invalid \
+            -e RATELIMIT_STORAGE_URI=memory:// \
+            -e ALLOW_IN_MEMORY_RATE_LIMITS=true \
             -e PROXY_FIX_HOPS=0 \
             -e DATA_DIR=/data \
             -e UPLOADS_DIR=/data/uploads \
