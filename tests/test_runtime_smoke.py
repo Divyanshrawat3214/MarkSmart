@@ -141,8 +141,8 @@ class RuntimeSmokeTests(unittest.TestCase):
                 with zipfile.ZipFile(archive_path) as archive:
                     self.assertIsNone(archive.testzip())
                     self.assertIn('marksmart.db', archive.namelist())
-                    self.assertIn('photo.bin', archive.namelist())
-                    self.assertIn('qr.png', archive.namelist())
+                    self.assertIn('uploads/photo.bin', archive.namelist())
+                    self.assertIn('qr_codes/qr.png', archive.namelist())
                 self.assertFalse(any(name.endswith('.tmp') for name in os.listdir(backup_dir)))
             finally:
                 config.DATA_DIR, config.UPLOADS_DIR, config.QR_DIR = old_data, old_uploads, old_qr
