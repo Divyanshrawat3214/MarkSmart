@@ -70,7 +70,7 @@ The CI workflow now contains Python compilation, a pinned-dependency audit, SQLi
 - SQLite plus local media is a single-instance configuration.
 - Multiple app replicas require PostgreSQL, shared object storage and Redis-backed Flask-Limiter storage.
 - S3 bucket access must remain private; student photos are returned only to allowlisted administrators or their owning student.
-- Backups contain biometric and personal data. `backup_database.py` writes unencrypted ZIP files; store only on encrypted volumes or encrypt with managed KMS before off-site storage, restrict access, and test restores.
+- Backups contain biometric and personal data. `backup_database.py` writes ZIP files with atomic replacement and 0600 file/0700 directory permissions on POSIX, but the archive contents are unencrypted; store only on encrypted volumes or encrypt with managed KMS before off-site storage, restrict access, and test restores.
 
 ## Verification boundary
 
