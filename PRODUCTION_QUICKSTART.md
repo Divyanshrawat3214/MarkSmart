@@ -1,125 +1,51 @@
-# MarkSmart - Production Quick Start Guide
+# MarkSmart — Production Quick Start
 
-## 🚀 Quick Start (3 Steps)
+**Use the Docker deployment guide as the default.** This page is a short checklist; platform-specific instructions live in `DEPLOYMENT_PLATFORMS.md`.
 
-### Step 1: Set Environment Variables
+## 1. Configure secrets
 
-**Windows PowerShell:**
-```powershell
-$env:FLASK_ENV="production"
-$env:SECRET_KEY="your-64-character-secret-key-here"
-$env:JWT_SECRET_KEY="your-64-character-jwt-secret-key-here"
-```
-
-**Linux/Mac:**
-```bash
-export FLASK_ENV=production
-export SECRET_KEY="your-64-character-secret-key-here"
-export JWT_SECRET_KEY="your-64-character-jwt-secret-key-here"
-```
-
-**Generate Keys:**
-```bash
-python -c "import secrets; print('SECRET_KEY=' + secrets.token_hex(32))"
-python -c "import secrets; print('JWT_SECRET_KEY=' + secrets.token_hex(32))"
-```
-
-### Step 2: Install Production Server
+Generate two independent keys and store them in your provider's secret manager:
 
 ```bash
-pip install waitress  # Windows (recommended)
-# or
-pip install gunicorn  # Linux/Unix
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-### Step 3: Start Production Server
+Required production settings:
 
-**Option A: Using Waitress (Windows/Cross-platform)**
+- `APP_ENV=production`
+- `SECRET_KEY` and `JWT_SECRET_KEY` (different values, at least 32 characters)
+- `ADMIN_USERNAMES` (comma-separated allowlist)
+- `PUBLIC_BASE_URL=https://your-domain.example` (origin only, no path)
+- `RATELIMIT_STORAGE_URI=rediss://...` (shared Redis). `memory://` is allowed only when `ALLOW_IN_MEMORY_RATE_LIMITS=true` is deliberately set for a single instance.
+
+Choose persistence:
+
+- Single instance: persistent volume mounted at `/data`, SQLite and local media.
+- Multiple instances: managed PostgreSQL (`DATABASE_URL`), private S3-compatible storage (`STORAGE_BACKEND=s3`, `S3_BUCKET`), and Redis.
+
+## 2. Build and run Docker
+
 ```bash
-waitress-serve --host=0.0.0.0 --port=5000 --threads=4 wsgi:app
+docker build -t marksmart:latest .
+docker run --rm -p 5000:5000 --env-file .env -v marksmart-data:/data marksmart:latest
 ```
 
-**Option B: Using Gunicorn (Linux/Unix)**
-```bash
-gunicorn -w 4 -b 0.0.0.0:5000 wsgi:app
-```
+The image uses Gunicorn, one worker by default, two threads, dynamic `$PORT`, a non-root runtime user, stdout/stderr logs and `/healthz` readiness checks.
 
-**Option C: Using PowerShell Script (Windows)**
-```powershell
-.\start_production.ps1
-```
+## 3. Verify
 
-## 🔒 Security Checklist
+- `GET /healthz` returns 200 only when the database can answer `SELECT 1`.
+- Create an administrator using `python setup_admin.py` and add that username to `ADMIN_USERNAMES`.
+- Verify login, student management, QR generation, attendance, reports and photo authorization before enabling traffic.
+- Confirm database, media and backup persistence after a redeploy.
 
-- ✅ Set `FLASK_ENV=production`
-- ✅ Set `SECRET_KEY` environment variable
-- ✅ Set `JWT_SECRET_KEY` environment variable
-- ✅ Use HTTPS (SSL certificate)
-- ✅ Use production WSGI server (Waitress/Gunicorn)
-- ✅ Configure reverse proxy (Nginx/Apache)
-- ✅ Enable firewall rules
-- ✅ Regular backups
+## 4. Important security limitations
 
-## 📋 Production Features Enabled
+- Browser blink/head-turn checks are not server-verified and can be forged; do not treat them as production anti-spoofing.
+- `backup_database.py` writes unencrypted ZIP archives; store them only on encrypted storage or encrypt with managed KMS before off-site storage.
+- The repository currently tracks `data/admins.xlsx` and `data/students.xlsx` and is public. The owner must make it private and complete a verified backup/migration before removing these records from Git tracking/history.
 
-- ✅ Secure session cookies (HTTPS only)
-- ✅ Security headers (X-Frame-Options, CSP, HSTS, etc.)
-- ✅ CSRF protection
-- ✅ Password hashing (bcrypt)
-- ✅ JWT token expiry (10 minutes)
-- ✅ File locking for thread safety
-- ✅ Logging with rotation
-- ✅ Debug mode disabled
+## Full deployment guide
 
-## 🌐 Reverse Proxy Setup
-
-### Nginx (Recommended)
-
-```nginx
-server {
-    listen 443 ssl http2;
-    server_name yourdomain.com;
-
-    ssl_certificate /path/to/cert.pem;
-    ssl_certificate_key /path/to/key.pem;
-
-    location / {
-        proxy_pass http://127.0.0.1:5000;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-}
-```
-
-## 📝 Full Documentation
-
-See `DEPLOYMENT.md` for complete deployment guide.
-
-## ⚠️ Important Notes
-
-1. **NEVER** run `python app.py` in production - use WSGI server
-2. **NEVER** commit secret keys to version control
-3. **ALWAYS** use HTTPS in production
-4. **ALWAYS** set environment variables before starting server
-5. Debug mode is automatically disabled in production
-
-## 🆘 Troubleshooting
-
-**Port already in use:**
-```bash
-export PORT=8000  # Change port
-```
-
-**Permission denied:**
-- Check file permissions
-- Run with appropriate user permissions
-
-**SSL errors:**
-- Verify certificate paths
-- Check certificate permissions
-
-**Import errors:**
-- Activate virtual environment
-- Install requirements: `pip install -r requirements.txt`
+See `DEPLOYMENT_PLATFORMS.md` for Koyeb, Render, Railway, Fly.io, Hugging Face Spaces, Vercel suitability, Docker VPS, migrations, backups and known limitations.
 
