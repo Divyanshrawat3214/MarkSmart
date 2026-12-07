@@ -16,6 +16,7 @@ from flask_wtf.csrf import CSRFProtect
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from PIL import Image
 import zipfile
 import tempfile
@@ -42,6 +43,9 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
+if config.PROXY_FIX_HOPS > 0:
+    # Trust only the configured number of reverse-proxy hops. Set to 0 for direct VPS exposure.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.PROXY_FIX_HOPS, x_proto=1, x_host=1)
 
 @app.get('/healthz')
 def healthz():
