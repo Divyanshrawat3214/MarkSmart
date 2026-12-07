@@ -632,7 +632,6 @@ async function captureAndSubmit() {
         formData.append('token', currentToken);
         formData.append('photo', blob, 'face.jpg');
         formData.append('liveness_passed', 'true');
-        formData.append('liveness_score', '1.0');
         if (latitude !== null) formData.append('latitude', latitude);
         if (longitude !== null) formData.append('longitude', longitude);
         
