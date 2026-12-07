@@ -26,12 +26,12 @@ def create_admin():
     # Check if email already exists
     existing = UserModel.get_by_email(email)
     if existing:
-        print(f"Error: Email '{email}' is already registered.")
+        print("Error: Email is already registered.")
         return
     
     # Check if username already exists
     if UserModel.get_by_username(username):
-        print(f"Error: Username '{username}' already exists.")
+        print("Error: Username already exists.")
         return
     
     password = getpass.getpass("Enter password: ")
@@ -61,8 +61,7 @@ def create_admin():
     # Save user
     success, message = UserModel.add(email, username, password_hash)
     if success:
-        print(f"\n✓ User '{username}' created successfully!")
-        print(f"Email: {email}")
+        print("\n✓ Administrator account created successfully!")
         print("You can now log in to the system.")
     else:
         print(f"\n✗ Error: {message}")
