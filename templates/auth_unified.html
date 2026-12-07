@@ -205,6 +205,12 @@
             const role = roleInput.value;
             const mode = modeInput.value;
 
+            // Student activation must use the verified, administrator-preloaded workflow.
+            if (role === 'student' && mode === 'register') {
+                window.location.href = '{{ url_for("main.student_register") }}';
+                return;
+            }
+
             if (!email) {
                 showError('Email is required.');
                 return;
