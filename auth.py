@@ -56,17 +56,17 @@ def login():
                 if bcrypt.checkpw(password.encode('utf-8'), password_hash.encode('utf-8')):
                     user_obj = User(username)
                     login_user(user_obj, remember=True)
-                    current_app.logger.info(f"Successful login: {username}")
+                    current_app.logger.info("Administrator login successful")
                     next_page = request.args.get('next')
                     return redirect(safe_redirect_target(next_page) or url_for('main.dashboard'))
                 else:
-                    current_app.logger.warning(f"Failed login attempt for username: {username}")
+                    current_app.logger.warning("Administrator login rejected: invalid credentials")
                     flash('Invalid username or password.', 'error')
             except Exception as e:
                 current_app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
                 flash('Authentication error. Please try again.', 'error')
         else:
-            current_app.logger.warning(f"Failed login attempt for non-existent username: {username}")
+            current_app.logger.warning("Administrator login rejected: account not found")
             flash('Invalid username or password.', 'error')
     
     return render_template('login.html')
@@ -105,7 +105,7 @@ def settings():
                 password_hash = user.get('password_hash', '')
                 try:
                     if not bcrypt.checkpw(current_password.encode('utf-8'), password_hash.encode('utf-8')):
-                        current_app.logger.warning(f"Failed password change attempt for user: {username}")
+                        current_app.logger.warning("Password change rejected: current password mismatch")
                         flash('Current password is incorrect.', 'error')
                         return render_template('settings.html')
                 except Exception as e:
@@ -114,7 +114,7 @@ def settings():
                     return render_template('settings.html')
             
             # Update password
-            current_app.logger.info(f"Password changed for user: {username}")
+            current_app.logger.info("Account password changed successfully")
             new_password_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
             success, message = UserModel.update_password_by_username(username, new_password_hash)
             
@@ -141,7 +141,7 @@ def settings():
                 password_hash = user.get('password_hash', '')
                 try:
                     if not bcrypt.checkpw(current_password.encode('utf-8'), password_hash.encode('utf-8')):
-                        current_app.logger.warning(f"Failed username change attempt for user: {username}")
+                        current_app.logger.warning("Username change rejected: current password mismatch")
                         flash('Current password is incorrect.', 'error')
                         return render_template('settings.html')
                 except Exception as e:
@@ -150,7 +150,7 @@ def settings():
                     return render_template('settings.html')
             
             # Update username
-            current_app.logger.info(f"Username change: {username} -> {new_username}")
+            current_app.logger.info("Account username change requested")
             success, message = UserModel.update_username(username, new_username)
             
             if success:
@@ -191,7 +191,7 @@ def register():
             return render_template('register.html')
         
         # Block default/reserved usernames for security
-        blocked_usernames = ['admin', 'administrator', 'root', 'system', 'service', 'support']
+        blocked_usernames = ['admin', 'administrator', 'root', 'system', 'service', 'support'] + config.ADMIN_USERNAMES
         if username.lower() in blocked_usernames:
             flash('This username is not allowed. Please choose another.', 'error')
             return render_template('register.html')
