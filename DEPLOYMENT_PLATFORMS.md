@@ -169,3 +169,6 @@ Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` an
 - **Fly.io:** A volume attaches to one Machine and is not shared or replicated. Daily snapshots are useful but do not replace application-level backups. Keep one Machine with SQLite, or use PostgreSQL for multi-Machine deployments.
 - **Vercel:** Python functions can be used for a future separate API/frontend, but current image uploads can exceed Vercel's 4.5 MB function payload limit and the native face-recognition stack is a poor serverless fit.
 - **Hugging Face Spaces:** Treat as a demonstration environment. Free hardware sleeps when idle; use external persistent storage and private visibility for any non-sensitive demo. Do not store real student biometric records on ephemeral disk.
+
+
+Email activation and reset links use `PUBLIC_BASE_URL` rather than the incoming HTTP Host header. Set it to the canonical HTTPS application origin (for example `https://attendance.example.com`) together with SMTP settings. If it is missing or not HTTPS, email activation/reset is disabled rather than generating an untrusted link.
