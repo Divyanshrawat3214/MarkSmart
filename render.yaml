@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: marksmart
+    runtime: docker
+    plan: standard
+    healthCheckPath: /healthz
+    disk:
+      name: marksmart-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: UPLOADS_DIR
+        value: /var/data/uploads
+      - key: QR_DIR
+        value: /var/data/qr_codes
+      - key: FACES_DIR
+        value: /var/data/faces
+      - key: WEB_CONCURRENCY
+        value: '1'
+      - key: INSTANCE_COUNT
+        value: '1'
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAMES
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: RATELIMIT_STORAGE_URI
+        sync: false
+      - key: DATABASE_URL
+        sync: false

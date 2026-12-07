@@ -47,3 +47,14 @@ backups/
 .env
 .env.local
 
+
+# Sensitive runtime data (do not commit real records or biometric files)
+data/*.db
+data/*.db-*
+data/*.xlsx
+uploads/
+static/qr_codes/*
+!static/qr_codes/.gitkeep
+backups/
+.env.*
+!.env.example

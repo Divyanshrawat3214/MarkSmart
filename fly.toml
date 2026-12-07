@@ -1,0 +1,33 @@
+# Replace this with a globally unique Fly app name before deploying.
+app = "marksmart-your-unique-name"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  APP_ENV = "production"
+  DATA_DIR = "/data"
+  UPLOADS_DIR = "/data/uploads"
+  QR_DIR = "/data/qr_codes"
+  FACES_DIR = "/data/faces"
+  WEB_CONCURRENCY = "1"
+  INSTANCE_COUNT = "1"
+
+[http_service]
+  internal_port = 5000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[http_service.checks]]
+  grace_period = "15s"
+  interval = "30s"
+  method = "GET"
+  timeout = "5s"
+  path = "/healthz"
+
+[[mounts]]
+  source = "marksmart_data"
+  destination = "/data"

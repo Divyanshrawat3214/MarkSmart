@@ -1,35 +1,25 @@
-# 1. Base image: Python 3.11 use kar rahe hain jo dlib ke liye stable hai
-FROM python:3.11-slim
-
-# 2. System dependencies: dlib, face_recognition aur opencv ke liye zaroori
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    cmake \
-    libopenblas-dev \
-    liblapack-dev \
-    libx11-dev \
-    libgtk-3-dev \
-    libgl1 \
-    libglib2.0-0 \
-    && rm -rf /var/lib/apt/lists/*
-
-# 3. Working directory set karein
-WORKDIR /app
-
-# 4. Requirements file copy karein
+FROM python:3.11-slim AS builder
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
+WORKDIR /build
+RUN python -m venv "${VIRTUAL_ENV}" && apt-get update && apt-get install -y --no-install-recommends build-essential cmake libopenblas-dev liblapack-dev && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel && pip install --no-cache-dir -r requirements.txt
 
-# 5. Pip aur basic tools update karein
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
-
-# 6. Sari libraries install karein (Isme dlib build hone mein time lagega)
-RUN pip install --no-cache-dir -r requirements.txt
-
-# 7. Baaki saara project code copy karein
-COPY . .
-
-# 8. Flask/Gunicorn ke liye port 5000 expose karein
+FROM python:3.11-slim AS runtime
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV APP_ENV=production
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libopenblas0 liblapack3 libglib2.0-0 libgomp1 gosu && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 10001 appuser && mkdir -p /data && chown -R appuser:appuser /data /app
+COPY --from=builder /opt/venv /opt/venv
+COPY --chown=appuser:appuser . .
+USER root
+COPY --chown=root:root docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
+ENTRYPOINT ["sh", "/usr/local/bin/docker-entrypoint.sh"]
 EXPOSE 5000
-
-# 9. Startup command: Aapka script gunicorn launch karega
-CMD ["python", "start_production.py"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT','5000') + '/healthz', timeout=4)" || exit 1
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-5000} --workers ${WEB_CONCURRENCY:-1} --threads 2 --timeout 120 --graceful-timeout 30 --access-logfile - --access-logformat '%(s)s %(b)s %(D)s' --error-logfile - wsgi:app"]

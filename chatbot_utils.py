@@ -110,45 +110,42 @@ def compute_student_statistics(enroll_no):
     }
 
 def generate_gemini_summary(stats_data):
-    """Generate natural language summary using Gemini API"""
-    if not config.GEMINI_API_KEY:
-        logger.error("GEMINI_API_KEY not configured")
-        return "Error: AI summary service not available."
-    
+    """Create an attendance summary; send only aggregate data when explicitly enabled."""
+    student = stats_data.get('student') or {}
+    identity = '{} ({})'.format(student.get('name', 'Student'), student.get('enroll_no', 'N/A'))
+    local_summary = (
+        '{}: attendance is {:.2f}% with {} day(s) present and {} day(s) absent over {} day(s).'
+    ).format(identity, float(stats_data.get('attendance_percentage', 0)),
+             int(stats_data.get('total_days_present', 0)),
+             int(stats_data.get('total_days_absent', 0)),
+             int(stats_data.get('total_days_in_period', 0)))
+
+    if not config.GEMINI_API_KEY or not getattr(config, 'GEMINI_ALLOW_ATTENDANCE_DATA', False):
+        return local_summary
+
     try:
-        import google.generativeai as genai
-        genai.configure(api_key=config. GEMINI_API_KEY)
-        model = genai.GenerativeModel('gemini-pro')
-        
-        student = stats_data['student']
-        
-        prompt = f"""You are an administrative assistant generating a professional student attendance summary. 
-
-Use ONLY the following data. Do NOT assume or invent any values. 
-
-Student Information:
-- Name:  {student.get('name', 'N/A')}
-- Enrollment Number: {student.get('enroll_no', 'N/A')}
-- Class: {student.get('class', 'N/A')}
-
-Attendance Statistics:
-- Total Days Present: {stats_data['total_days_present']}
-- Total Days Absent: {stats_data['total_days_absent']}
-- Total Days in Period:  {stats_data['total_days_in_period']}
-- Attendance Percentage: {stats_data['attendance_percentage']}%
-- First Attendance Date: {stats_data['first_attendance_date'] or 'N/A'}
-- Last Attendance Date:  {stats_data['last_attendance_date'] or 'N/A'}
-- Monthly Breakdown:  {stats_data['monthly_breakdown']}
-
-Generate a concise, professional administrative summary (2-3 sentences) that includes:
-1. Student identification
-2. Attendance percentage and total days present/absent
-3. Brief observation about attendance pattern
-
-Keep the tone professional and administrative. Use only the provided data."""
-        
-        response = model.generate_content(prompt)
-        return response.text.strip()
-    except Exception as e:
-        logger.error(f"Error generating Gemini summary: {str(e)}", exc_info=True)
-        return "Error generating summary. Please check logs."
+        from google import genai
+        client = genai.Client(api_key=config.GEMINI_API_KEY)
+        # Do not send names, enrollment numbers, class identifiers, or individual dates.
+        aggregate = {
+            'total_days_present': int(stats_data.get('total_days_present', 0)),
+            'total_days_absent': int(stats_data.get('total_days_absent', 0)),
+            'total_days_in_period': int(stats_data.get('total_days_in_period', 0)),
+            'attendance_percentage': float(stats_data.get('attendance_percentage', 0)),
+            'monthly_breakdown': stats_data.get('monthly_breakdown', {})
+        }
+        prompt = (
+            'Write a concise professional attendance observation using only these aggregate, pseudonymized statistics. '
+            'Do not infer identity, causes, or facts not present in the data. Statistics: ' + str(aggregate)
+        )
+        response = client.models.generate_content(
+            model=getattr(config, 'GEMINI_MODEL', 'gemini-3.8-flash'),
+            contents=prompt
+        )
+        summary = (getattr(response, 'text', None) or '').strip()
+        if not summary:
+            return local_summary
+        return identity + ': ' + summary
+    except Exception as exc:
+        logger.error('Gemini summary generation failed: %s', type(exc).__name__)
+        return local_summary

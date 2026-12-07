@@ -11,7 +11,7 @@ from PIL import Image
 import pandas as pd
 import numpy as np
 
-from database import get_db, encode_embedding, decode_embedding
+from database import get_db, encode_embedding, decode_embedding, is_postgres
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ def compute_face_embedding(image_path: str) -> Optional[np.ndarray]:
     """
     try:
         if not os.path.exists(image_path):
-            logger.warning(f"Image file not found:  {image_path}")
+            logger.warning("Face image file not found")
             return None
             
         image = face_recognition.load_image_file(image_path)
@@ -37,11 +37,11 @@ def compute_face_embedding(image_path: str) -> Optional[np.ndarray]:
         if len(encodings) > 0:
             return encodings[0]
         
-        logger.warning(f"No face detected in image: {image_path}")
+        logger.warning("No face detected in submitted image")
         return None
         
     except Exception as e:
-        logger.error(f"Error computing face embedding from {image_path}: {str(e)}", exc_info=True)
+        logger.error("Face embedding computation failed: %s", type(e).__name__)
         return None
 
 
@@ -50,37 +50,24 @@ class StudentModel:
     
     @staticmethod
     def get_all() -> List[Dict[str, Any]]:
-        """
-        Get all students from database
-        
-        Returns:
-            List of student dictionaries
-        """
+        """Return non-secret student profile fields for administrative listing."""
         try:
             with get_db() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT enroll_no, name, class, photo_filename, face_embedding, 
-                           password_hash, email, metadata 
-                    FROM students
-                ''')
-                rows = cursor.fetchall()
-                
+                cursor.execute('SELECT enroll_no, name, class, photo_filename, email, metadata FROM students')
+                rows = [dict(row) for row in cursor.fetchall()]
                 return [{
                     'enroll_no': row['enroll_no'],
                     'name': row['name'],
-                    'class': row. get('class') or '',
-                    'photo_filename':  row.get('photo_filename') or '',
-                    'face_embedding': row.get('face_embedding'),
-                    'password_hash':  row.get('password_hash'),
-                    'email': row. get('email'),
+                    'class': row.get('class') or '',
+                    'photo_filename': row.get('photo_filename') or '',
+                    'email': row.get('email'),
                     'metadata': row.get('metadata') or ''
                 } for row in rows]
-                
-        except Exception as e:
-            logger.error(f"Error fetching all students: {str(e)}", exc_info=True)
+        except Exception as exc:
+            logger.error('Unable to fetch student profiles: %s', type(exc).__name__)
             return []
-    
+
     @staticmethod
     def get_by_enroll(enroll_no: str) -> Optional[Dict[str, Any]]:
         """
@@ -103,6 +90,7 @@ class StudentModel:
                 ''', (str(enroll_no).strip(),))
                 
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 if row:
                     return {
                         'enroll_no': row['enroll_no'],
@@ -117,7 +105,7 @@ class StudentModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching student {enroll_no}: {str(e)}", exc_info=True)
+            logger.error("Student lookup failed: %s", type(e).__name__)
             return None
     
     @staticmethod
@@ -174,11 +162,11 @@ class StudentModel:
                     str(metadata).strip()
                 ))
                 conn.commit()
-                logger.info(f"Student {enroll_no} added successfully")
+                logger.info("Student record added successfully")
                 return True, "Student added successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding student:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding student", type(e).__name__)
             return False, f"Error adding student: {str(e)}"
     
     @staticmethod
@@ -243,11 +231,11 @@ class StudentModel:
                 query = f'UPDATE students SET {", ".join(updates)} WHERE enroll_no = ? '
                 cursor.execute(query, params)
                 conn.commit()
-                logger.info(f"Student {enroll_no} updated successfully")
+                logger.info("Student record updated successfully")
                 return True, "Student updated successfully"
                 
         except Exception as e:
-            logger.error(f"Error updating student: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating student", type(e).__name__)
             return False, f"Error updating student: {str(e)}"
     
     @staticmethod
@@ -270,13 +258,13 @@ class StudentModel:
                 
                 if cursor.rowcount > 0:
                     conn. commit()
-                    logger.info(f"Student {enroll_no} deleted successfully")
+                    logger.info("Student record deleted successfully")
                     return True, "Student deleted successfully"
                 else:
                     return False, "Student not found"
                     
         except Exception as e:
-            logger.error(f"Error deleting student: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error deleting student", type(e).__name__)
             return False, f"Error deleting student: {str(e)}"
     
     @staticmethod
@@ -295,7 +283,7 @@ class StudentModel:
                     FROM students 
                     WHERE face_embedding IS NOT NULL
                 ''')
-                rows = cursor. fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 embeddings = []
                 names = []
@@ -312,7 +300,7 @@ class StudentModel:
                 return embeddings, names, enroll_nos
                 
         except Exception as e: 
-            logger.error(f"Error getting embeddings: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error getting embeddings", type(e).__name__)
             return [], [], []
 
 
@@ -335,7 +323,7 @@ class AttendanceModel:
                     FROM attendance 
                     ORDER BY date DESC, time DESC
                 ''')
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 return [{
                     'enroll_no': row['enroll_no'],
@@ -348,7 +336,7 @@ class AttendanceModel:
                 } for row in rows]
                 
         except Exception as e:
-            logger.error(f"Error fetching all attendance:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching all attendance", type(e).__name__)
             return []
     
     @staticmethod
@@ -372,7 +360,7 @@ class AttendanceModel:
                     ORDER BY time DESC
                 ''', (str(date_str).strip(),))
                 
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 return [{
                     'enroll_no': row['enroll_no'],
                     'name': row['name'],
@@ -384,72 +372,77 @@ class AttendanceModel:
                 } for row in rows]
                 
         except Exception as e:
-            logger.error(f"Error fetching attendance for date {date_str}: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching attendance for date {date_str}", type(e).__name__)
             return []
     
     @staticmethod
     def get_today() -> List[Dict[str, Any]]:
-        """
-        Get today's attendance records
-        
-        Returns:
-            List of today's attendance records
-        """
+        """Get today's attendance records."""
         today = datetime.now().strftime('%Y-%m-%d')
         return AttendanceModel.get_by_date(today)
-    
+
     @staticmethod
-    def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None, 
+    def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
             longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
-        """
-        Add attendance record
-        
-        Args: 
-            enroll_no: Student enrollment number
-            name: Student name
-            date: Date in format YYYY-MM-DD
-            time: Time in format HH: MM: SS
-            latitude: Latitude coordinate
-            longitude: Longitude coordinate
-            liveness_score: Liveness detection score
-            
-        Returns:
-            Tuple of (success: bool, message: str)
-        """
+        """Insert an attendance row without imposing a daily uniqueness rule (used by imports)."""
         try:
             enroll_no = str(enroll_no).strip()
             name = str(name).strip()
             date = str(date).strip()
             time = str(time).strip()
-            
             if not enroll_no or not name or not date or not time:
                 return False, "Enrollment number, name, date, and time are required"
-            
+            score = str(float(liveness_score)) if liveness_score is not None else None
             with get_db() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ''', (
-                    enroll_no,
-                    name,
-                    date,
-                    time,
-                    str(latitude).strip() if latitude is not None else None,
-                    str(longitude).strip() if longitude is not None else None,
-                    float(liveness_score) if liveness_score is not None else None
-                ))
-                conn.commit()
-                logger.info(f"Attendance record added for {enroll_no} on {date} at {time}")
-                return True, "Attendance record added successfully"
-                
-        except ValueError as e:
-            logger.error(f"Invalid data type for attendance:  {str(e)}", exc_info=True)
-            return False, f"Invalid data format: {str(e)}"
-        except Exception as e:
-            logger.error(f"Error adding attendance:  {str(e)}", exc_info=True)
-            return False, f"Error adding attendance: {str(e)}"
-    
+                cursor.execute(
+                    "INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (enroll_no, name, date, time, str(latitude).strip() if latitude is not None else None,
+                     str(longitude).strip() if longitude is not None else None, score)
+                )
+            logger.info("Attendance record added successfully")
+            return True, "Attendance record added successfully"
+        except (ValueError, TypeError):
+            logger.warning("Attendance data rejected due to invalid value")
+            return False, "Invalid attendance data"
+        except Exception as exc:
+            logger.error("Attendance insert failed: %s", type(exc).__name__)
+            return False, "Unable to save attendance"
+
+    @staticmethod
+    def add_once(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
+                 longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
+        """Atomically add one verified attendance record per student per day."""
+        try:
+            enroll_no = str(enroll_no).strip()
+            name = str(name).strip()
+            date = str(date).strip()
+            time = str(time).strip()
+            if not enroll_no or not name or not date or not time:
+                return False, "Enrollment number, name, date, and time are required"
+            score = str(float(liveness_score)) if liveness_score is not None else None
+            with get_db() as conn:
+                cursor = conn.cursor()
+                if is_postgres():
+                    cursor.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (enroll_no + ':' + date,))
+                else:
+                    cursor.execute("BEGIN IMMEDIATE")
+                cursor.execute("SELECT 1 FROM attendance WHERE enroll_no = ? AND date = ? LIMIT 1", (enroll_no, date))
+                if cursor.fetchone():
+                    return False, "Attendance already marked for this student today"
+                cursor.execute(
+                    "INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (enroll_no, name, date, time, str(latitude).strip() if latitude is not None else None,
+                     str(longitude).strip() if longitude is not None else None, score)
+                )
+            logger.info("Attendance record added successfully")
+            return True, "Attendance record added successfully"
+        except (ValueError, TypeError):
+            logger.warning("Attendance data rejected due to invalid value")
+            return False, "Invalid attendance data"
+        except Exception as exc:
+            logger.error("Attendance insert failed: %s", type(exc).__name__)
+            return False, "Unable to save attendance"
     @staticmethod
     def delete_by_index(index: int) -> Tuple[bool, str]:
         """
@@ -469,7 +462,7 @@ class AttendanceModel:
                 cursor = conn.cursor()
                 # Get all records ordered
                 cursor.execute('SELECT id FROM attendance ORDER BY date DESC, time DESC')
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 if index < len(rows):
                     record_id = rows[index]['id']
@@ -481,7 +474,7 @@ class AttendanceModel:
                     return False, "Index out of range"
                     
         except Exception as e:
-            logger.error(f"Error deleting attendance: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error deleting attendance", type(e).__name__)
             return False, f"Error deleting attendance: {str(e)}"
     
     @staticmethod
@@ -516,8 +509,12 @@ class AttendanceModel:
                         params.append(str(filters['enroll_no']).strip())
                 
                 query += ' ORDER BY date DESC, time DESC'
-                df = pd.read_sql_query(query, conn, params=params)
-                logger.info(f"Exported {len(df)} attendance records")
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                columns = [item[0] for item in cursor.description]
+                rows = [dict(row) for row in cursor.fetchall()]
+                df = pd.DataFrame(rows, columns=columns)
+                logger.info("Exported %s attendance records", len(df))
                 return df
                 
         except Exception as e:
@@ -554,11 +551,11 @@ class FeedbackModel:
                     (name, message)
                 )
                 conn.commit()
-                logger.info(f"Feedback added from {name}")
+                logger.info("Feedback entry added successfully")
                 return True, "Feedback submitted successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding feedback: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding feedback", type(e).__name__)
             return False, f"Error adding feedback: {str(e)}"
 
 
@@ -577,7 +574,7 @@ class UserModel:
             with get_db() as conn:
                 cursor = conn.cursor()
                 cursor.execute('SELECT email, username, password_hash FROM users')
-                rows = cursor. fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 return [{
                     'email': row['email'],
@@ -610,6 +607,7 @@ class UserModel:
                     (email,)
                 )
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 
                 if row:
                     return {
@@ -620,7 +618,7 @@ class UserModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching user by email: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching user by email", type(e).__name__)
             return None
     
     @staticmethod
@@ -644,6 +642,7 @@ class UserModel:
                     (username,)
                 )
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 
                 if row:
                     return {
@@ -654,7 +653,7 @@ class UserModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching user by username:  {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error fetching user by username", type(e).__name__)
             return None
     
     @staticmethod
@@ -696,11 +695,11 @@ class UserModel:
                     (email, username, password_hash)
                 )
                 conn.commit()
-                logger.info(f"User {username} registered successfully")
+                logger.info("User account registered successfully")
                 return True, "User registered successfully"
                 
         except Exception as e:
-            logger.error(f"Error adding user: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error adding user", type(e).__name__)
             return False, f"Error adding user: {str(e)}"
     
     @staticmethod
@@ -737,7 +736,7 @@ class UserModel:
                     return False, "User not found"
                     
         except Exception as e:
-            logger.error(f"Error updating password: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating password", type(e).__name__)
             return False, f"Error updating password:  {str(e)}"
     
     @staticmethod
@@ -774,7 +773,7 @@ class UserModel:
                     return False, "User not found"
                     
         except Exception as e: 
-            logger.error(f"Error updating password: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating password", type(e).__name__)
             return False, f"Error updating password: {str(e)}"
     
     @staticmethod
@@ -814,11 +813,11 @@ class UserModel:
                 conn.commit()
                 
                 if cursor.rowcount > 0:
-                    logger.info(f"Username updated from {old_username} to {new_username}")
+                    logger.info("Username updated successfully")
                     return True, "Username updated successfully"
                 else: 
                     return False, "User not found"
                     
         except Exception as e:
-            logger.error(f"Error updating username: {str(e)}", exc_info=True)
+            logger.error("%s: %s", "Error updating username", type(e).__name__)
             return False, f"Error updating username:  {str(e)}"

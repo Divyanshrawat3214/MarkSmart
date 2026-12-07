@@ -312,65 +312,29 @@ async function startLivenessCheck() {
                     faceSizes.shift();
                 }
                 
-                // First, just detect that a face is present
-                // Then check for movement (anti-spoofing) - VERY lenient
-                if (facePositions.length < 1) {
-                    messageEl.textContent = `Step 1: Face detected! Verifying it's a real person... (${facePositions.length}/1 sample)`;
-                } else if (facePositions.length >= 1) {
-                    // Check for natural movement (anti-spoofing) - extremely relaxed requirements
-                    let hasMovement = false;
-                    let hasSizeVariation = false;
-                    let hasMicroMovement = false;
-                    
-                    if (facePositions.length >= 2) {
-                        const firstPos = facePositions[0];
-                        const lastPos = facePositions[facePositions.length - 1];
-                        const positionDiff = Math.abs(firstPos.x - lastPos.x) + Math.abs(firstPos.y - lastPos.y);
-                        if (positionDiff > 1) hasMovement = true; // Extremely relaxed - just 1 pixel
-                        
-                        // Check size variation (depth changes) - extremely relaxed
-                        const minSize = Math.min(...faceSizes);
-                        const maxSize = Math.max(...faceSizes);
-                        const sizeVariation = (maxSize - minSize) / minSize;
-                        if (sizeVariation > 0.005) hasSizeVariation = true; // Extremely relaxed - just 0.5% variation
-                        
-                        // Also check for any variation in recent positions (micro-movements)
-                        for (let i = 1; i < facePositions.length; i++) {
-                            const diff = Math.abs(facePositions[i].x - facePositions[i-1].x) + 
-                                        Math.abs(facePositions[i].y - facePositions[i-1].y);
-                            if (diff > 0.1) { // Extremely small movement
-                                hasMicroMovement = true;
-                                break;
-                            }
-                        }
+                                // Require multiple samples and meaningful movement before proceeding.
+                if (facePositions.length >= 10) {
+                    const firstPos = facePositions[0];
+                    const lastPos = facePositions[facePositions.length - 1];
+                    const positionDiff = Math.abs(firstPos.x - lastPos.x) + Math.abs(firstPos.y - lastPos.y);
+                    const minSize = Math.min(...faceSizes);
+                    const maxSize = Math.max(...faceSizes);
+                    const sizeVariation = minSize > 0 ? (maxSize - minSize) / minSize : 0;
+                    const hasMovement = positionDiff >= 4 || sizeVariation >= 0.02;
+                    if (detectionCount % 10 === 0) {
+                        console.log(`Face movement check: ${positionDiff.toFixed(1)} px, size variation ${(sizeVariation * 100).toFixed(1)}%`);
                     }
-                    
-                    // Log movement detection for debugging
-                    if (detectionCount % 10 === 0 && facePositions.length >= 2) {
-                        const firstPos = facePositions[0];
-                        const lastPos = facePositions[facePositions.length - 1];
-                        const positionDiff = Math.abs(firstPos.x - lastPos.x) + Math.abs(firstPos.y - lastPos.y);
-                        const minSize = Math.min(...faceSizes);
-                        const maxSize = Math.max(...faceSizes);
-                        const sizeVariation = (maxSize - minSize) / minSize;
-                        console.log(`Movement check - Position diff: ${positionDiff.toFixed(2)}, Size variation: ${(sizeVariation * 100).toFixed(2)}%, Has movement: ${hasMovement}, Has size var: ${hasSizeVariation}, Has micro: ${hasMicroMovement}`);
-                    }
-                    
-                    // VERY LENIENT: Accept face after just 1 sample OR any tiny movement
-                    // Bypass movement check if we have at least 1 face detection
-                    // This makes it much easier to pass the detection
-                    if (hasMovement || hasSizeVariation || hasMicroMovement || facePositions.length >= 1) {
+                    if (hasMovement) {
                         faceDetected = true;
                         clearInterval(detectionInterval);
                         progressBar.style.width = '25%';
-                        messageEl.textContent = '✓ Real face detected! Step 2: Please blink your eyes naturally...';
-                        console.log('✓ Face detection passed! Moving to blink detection...');
-                        
-                        // Step 2: Blink detection
+                        messageEl.textContent = 'Face movement detected. Step 2: Please blink naturally three times…';
                         await detectBlink();
                     } else {
-                        messageEl.textContent = 'Step 1: Face detected! Just need one more sample...';
+                        messageEl.textContent = 'Please move your head slightly and keep your face visible…';
                     }
+                } else {
+                    messageEl.textContent = `Step 1: Keep your face visible and move naturally (${facePositions.length}/10 samples)…`;
                 }
             } else {
                 // Remove visual feedback when face not detected
@@ -643,31 +607,33 @@ async function captureAndSubmit() {
     canvasElement.height = videoElement.videoHeight;
     context.drawImage(videoElement, 0, 0);
     
-    // Get location
+    // Location is required by the attendance policy; fail closed if unavailable.
     let latitude = null;
     let longitude = null;
-    
-    if (navigator.geolocation) {
-        try {
-            const position = await new Promise((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 });
-            });
-            latitude = position.coords.latitude;
-            longitude = position.coords.longitude;
-        } catch (error) {
-            console.warn('Geolocation error:', error);
-        }
+    if (!navigator.geolocation) {
+        showError('Location services are required to mark attendance.');
+        captureBtn.disabled = false;
+        return;
     }
-    
+    try {
+        const position = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+        });
+        latitude = position.coords.latitude;
+        longitude = position.coords.longitude;
+    } catch (error) {
+        showError('Location permission is required to mark attendance. Please enable location and retry.');
+        captureBtn.disabled = false;
+        return;
+    }
     // Convert canvas to blob
     canvasElement.toBlob(async (blob) => {
         const formData = new FormData();
         formData.append('token', currentToken);
         formData.append('photo', blob, 'face.jpg');
         formData.append('liveness_passed', 'true');
-        formData.append('liveness_score', '1.0');
-        if (latitude) formData.append('latitude', latitude);
-        if (longitude) formData.append('longitude', longitude);
+        if (latitude !== null) formData.append('latitude', latitude);
+        if (longitude !== null) formData.append('longitude', longitude);
         
         try {
             const response = await fetch('/api/attendance/verify', {

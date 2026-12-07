@@ -1,0 +1,95 @@
+name: MarkSmart CI
+
+concurrency:
+  group: marksmart-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [deployment/portable-runtime]
+
+jobs:
+  syntax-and-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python sources
+        run: python -m compileall -q .
+      - name: Install minimal test dependencies
+        run: pip install numpy==1.26.4 psycopg2-binary==2.9.13 Pillow==13.0.0 pip-audit
+      - name: Audit pinned dependencies
+        run: pip-audit -r requirements.txt
+      - name: Run unit tests with SQLite
+        run: python -m unittest discover -s tests -v
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: marksmart
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: marksmart_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U marksmart -d marksmart_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://marksmart:ci-password@localhost:5432/marksmart_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install database test dependencies
+        run: pip install numpy==1.26.4 psycopg2-binary==2.9.13
+      - name: Run PostgreSQL adapter tests
+        run: python -m unittest discover -s tests -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production Docker image
+        run: docker build --pull -t marksmart:ci .
+      - name: Smoke test container startup and SQLite connectivity
+        shell: bash
+        run: |
+          docker run -d --name marksmart-smoke -p 5000:5000 \
+            -e APP_ENV=production \
+            -e SECRET_KEY=ci-only-session-secret-0123456789abcdef \
+            -e JWT_SECRET_KEY=ci-only-jwt-secret-fedcba9876543210 \
+            -e ADMIN_USERNAMES=ciadmin \
+            -e PUBLIC_BASE_URL=https://marksmart.example.invalid \
+            -e RATELIMIT_STORAGE_URI=memory:// \
+            -e ALLOW_IN_MEMORY_RATE_LIMITS=true \
+            -e PROXY_FIX_HOPS=0 \
+            -e DATA_DIR=/data \
+            -e UPLOADS_DIR=/data/uploads \
+            -e QR_DIR=/data/qr_codes \
+            -e FACES_DIR=/data/faces \
+            marksmart:ci
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:5000/healthz; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:5000/healthz
+          docker exec -e MARKSMART_RUNTIME_TESTS=1 marksmart-smoke python -m unittest discover -s tests -p test_runtime_smoke.py -v
+          docker exec marksmart-smoke python -c "from database import get_db; c=get_db(); conn=c.__enter__(); row=conn.cursor().execute('SELECT 1 AS value').fetchone(); assert row['value']==1; c.__exit__(None,None,None)"
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs marksmart-smoke || true
+      - name: Stop smoke-test container
+        if: always()
+        run: docker rm -f marksmart-smoke || true

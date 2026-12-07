@@ -205,6 +205,12 @@
             const role = roleInput.value;
             const mode = modeInput.value;
 
+            // Student activation must use the verified, administrator-preloaded workflow.
+            if (role === 'student' && mode === 'register') {
+                window.location.href = '{{ url_for("main.student_register") }}';
+                return;
+            }
+
             if (!email) {
                 showError('Email is required.');
                 return;
@@ -232,6 +238,10 @@
 
             if (!isPasswordStrong(password)) {
                 showError('Password must be 8–16 characters and include uppercase, lowercase, digit, and special character.');
+                return;
+            }
+            if (role === 'admin' && mode === 'register' && password.length < 12) {
+                showError('Administrator passwords must be at least 12 characters.');
                 return;
             }
 

@@ -16,8 +16,12 @@ from flask_wtf.csrf import CSRFProtect
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.utils import secure_filename
+from werkzeug.middleware.proxy_fix import ProxyFix
 from PIL import Image
 import zipfile
+import tempfile
+import stat
+import posixpath
 import config
 from models import StudentModel, AttendanceModel, FeedbackModel, UserModel, compute_face_embedding
 from auth import init_auth, login_required, login_manager, User
@@ -26,13 +30,33 @@ from flask_login import current_user, UserMixin, login_user as flask_login_user,
 from student_auth import validate_password, hash_password, verify_password
 from database import get_db, init_database
 import re
+from urllib.parse import urlsplit
+from security import safe_archive_member, build_public_url
+from storage import get_storage
 import logging
+import smtplib
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
+if config.PROXY_FIX_HOPS > 0:
+    # Trust only the configured number of reverse-proxy hops. Set to 0 for direct VPS exposure.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=config.PROXY_FIX_HOPS, x_proto=config.PROXY_FIX_HOPS, x_host=config.PROXY_FIX_HOPS, x_port=config.PROXY_FIX_HOPS, x_prefix=config.PROXY_FIX_HOPS)
+
+@app.get('/healthz')
+def healthz():
+    # Lightweight readiness check: verify DB connectivity, never run face recognition.
+    try:
+        with get_db() as conn:
+            conn.cursor().execute('SELECT 1')
+        return jsonify({'status': 'ok'}), 200
+    except Exception as exc:
+        app.logger.error('Health check database probe failed: %s', type(exc).__name__)
+        return jsonify({'status': 'unavailable'}), 503
 app.config['SECRET_KEY'] = config.SECRET_KEY
 app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
 app.config['SESSION_COOKIE_HTTPONLY'] = config.SESSION_COOKIE_HTTPONLY
@@ -55,7 +79,7 @@ limiter = Limiter(
     key_func=get_remote_address,
     app=app,
     default_limits=["200 per day", "50 per hour"],
-    storage_uri="memory://"
+    storage_uri=config.RATELIMIT_STORAGE_URI
 )
 
 # Initialize database
@@ -90,7 +114,7 @@ def load_user(user_id):
             if user: 
                 return User(user_id)
     except Exception as e:
-        app.logger.error(f"Error loading user: {str(e)}")
+        app.logger.error("%s: %s", "Error loading user", type(e).__name__, exc_info=not config.IS_PRODUCTION)
     return None
 
 # Add security headers middleware
@@ -100,18 +124,20 @@ def set_security_headers(response):
     if config.IS_PRODUCTION: 
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['X-XSS-Protection'] = '1; mode=block'
         
         if config.SESSION_COOKIE_SECURE: 
-            response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         
         response.headers['Content-Security-Policy'] = (
             "default-src 'self'; "
+            "base-uri 'self'; "
+            "object-src 'none'; "
+            "form-action 'self'; "
             "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net; "
             "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.datatables.net; "
             "img-src 'self' data: https:; "
             "font-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com; "
-            "connect-src 'self'; "
+            "connect-src 'self' https://cdn.jsdelivr.net https://raw.githubusercontent.com; "
             "frame-ancestors 'none';"
         )
         response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
@@ -126,19 +152,22 @@ def set_security_headers(response):
 # Force HTTPS in production
 @app.before_request
 def force_https():
-    """Force HTTPS redirection in production"""
-    if config.IS_PRODUCTION and not request.is_secure:
-        host = request.host.split(':', 1)[0]
-        if host in ('localhost', '127.0.0.1'):
-            return None
-
-        if request.headers.get('X-Forwarded-Proto') == 'https':
-            return None
-
-        url = request.url.replace('http://', 'https://', 1)
-        return redirect(url, code=301)
+    """Redirect to the configured canonical HTTPS origin without trusting Host."""
+    if request.endpoint == 'healthz' or not config.IS_PRODUCTION or request.is_secure:
+        return None
+    if request.host.split(":", 1)[0].lower() in ("localhost", "127.0.0.1"):
+        return None
+    base_url = getattr(config, "PUBLIC_BASE_URL", "").rstrip("/")
+    if not base_url.startswith("https://"):
+        app.logger.error("HTTPS redirect blocked because PUBLIC_BASE_URL is not configured")
+        return "Canonical HTTPS origin is not configured", 503
+    path = request.full_path
+    if path.endswith("?"):
+        path = path[:-1]
+    return redirect(base_url + path, code=308)
 
 # Main blueprint for dashboard routes
+
 main_bp = Blueprint('main', __name__)
 
 def admin_required(f):
@@ -155,11 +184,26 @@ def admin_required(f):
         username = current_user.username.lower()
         admin_usernames = getattr(config, 'ADMIN_USERNAMES', [])
         if not admin_usernames or username not in admin_usernames:
-            app.logger.warning(f"Non-admin user '{current_user.username}' attempted admin endpoint")
+            app.logger.warning("Non-administrator attempted an administrator-only endpoint")
             return jsonify({'status': 'error', 'message': 'Admin access required'}), 403
         
         return f(*args, **kwargs)
     return decorated_function
+
+def validate_image_file(path):
+    """Validate image bytes, format, dimensions and decompression-bomb limits."""
+    try:
+        with Image.open(path) as image:
+            if image.format not in {'JPEG', 'PNG'}:
+                return False
+            width, height = image.size
+            if width < 200 or height < 200 or width * height > 25_000_000:
+                return False
+            image.verify()
+        return True
+    except Exception:
+        return False
+
 
 def allowed_file(filename):
     """Check if file extension is allowed"""
@@ -195,27 +239,28 @@ def verify_qr_token(token):
         )
         return payload
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError) as e:
-        app.logger.debug(f"Token verification failed: {str(e)}")
+        app.logger.debug("QR token validation rejected a token")
         return None
     except Exception as e:
-        app.logger.error(f"Error verifying token: {str(e)}")
+        app.logger.error("QR token validation failed: %s", type(e).__name__)
         return None
 
 @main_bp.route('/dashboard')
-@login_required
+@admin_required
 def dashboard():
     """Main dashboard"""
     return render_template('dashboard.html')
 
 @main_bp.route('/generate_qr', methods=['GET', 'POST'])
-@login_required
+@admin_required
 def generate_qr():
     """Generate QR code with JWT token"""
     if request.method == 'POST': 
         try:
             token = generate_qr_token()
-            # FIX 1: Removed space after 'scan?'
-            qr_data = f"{request.url_root}scan?token={token}"
+            # Keep QR bearer tokens in a fragment so they are not sent to HTTP access logs.
+            base_url = config.PUBLIC_BASE_URL if config.IS_PRODUCTION else request.url_root.rstrip('/')
+            qr_data = f"{base_url.rstrip('/')}/scan#token={token}"
             
             qr = qrcode.QRCode(version=1, box_size=10, border=5)
             qr.add_data(qr_data)
@@ -228,33 +273,32 @@ def generate_qr():
             today = datetime.date.today().strftime('%Y-%m-%d')
             qr_filename = f"{today}_{secrets.token_hex(8)}.png"
             qr_path = os.path.join(qr_dir, qr_filename)
-            img.save(qr_path)
+            get_storage().save_qr_image(img, qr_filename)
             
             expiry_minutes = getattr(config, 'JWT_EXPIRY_MINUTES', 30)
             return jsonify({
                 'status': 'success',
-                'qr_url': f'/static/qr_codes/{qr_filename}',
+                'qr_url': f'/qr/{qr_filename}',
                 'token': token,
                 'expires_in': expiry_minutes * 60
             })
         except Exception as e:
-            app.logger.error(f"Error generating QR code: {str(e)}")
+            app.logger.error("%s: %s", "Error generating QR code", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Failed to generate QR code'}), 500
     
     return render_template('qr_generate.html')
 
 @app.route('/scan')
 def scan():
-    """Scan page - verify token and show camera (public route)"""
+    """Render scanner UI; new QR tokens are carried in the URL fragment, not request logs."""
+    # Keep query-token support temporarily for old QR codes, but new codes use #token=.
     token = request.args.get('token')
-    if not token:
-        return render_template('scan.html', error='No token provided. Please scan the QR code.', token=None)
-    
-    payload = verify_qr_token(token)
-    if not payload: 
-        return render_template('scan.html', error='Invalid or expired token. Please scan a fresh QR code.', token=None)
-    
-    return render_template('scan.html', token=token, date=payload.get('date'))
+    if token:
+        payload = verify_qr_token(token)
+        if not payload:
+            return render_template('scan.html', error='Invalid or expired token. Please scan a fresh QR code.', token=None)
+        return render_template('scan.html', token=token, date=payload.get('date'))
+    return render_template('scan.html', token=None, date=None)
 
 @app.route('/api/attendance/verify', methods=['POST'])
 @csrf.exempt
@@ -262,13 +306,26 @@ def scan():
 def verify_attendance():
     """Verify attendance with face recognition and liveness"""
     if config.IS_PRODUCTION:
-        origin = request.headers.get('Origin') or request.headers.get('Referer', '')
-        if origin and not origin.startswith(request.url_root.rstrip('/')):
-            app.logger.warning(f"Invalid origin attempt from {get_remote_address()}: {origin}")
+        supplied_origin = request.headers.get('Origin') or request.headers.get('Referer', '')
+        try:
+            parsed_origin = urlsplit(supplied_origin)
+            normalized_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}".lower()
+            if config.IS_PRODUCTION:
+                trusted = {value.rstrip('/').lower() for value in getattr(config, 'TRUSTED_ORIGINS', [])}
+                trusted.add(config.PUBLIC_BASE_URL.rstrip('/').lower())
+                allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and normalized_origin in trusted
+            else:
+                request_origin = f"{request.scheme}://{request.host}".lower()
+                allowed_origin = bool(supplied_origin) and parsed_origin.scheme in ('http', 'https') and normalized_origin == request_origin
+        except (TypeError, ValueError):
+            allowed_origin = False
+        if not allowed_origin:
+            app.logger.warning("Rejected attendance verification request with untrusted origin")
+            return jsonify({'status': 'error', 'message': 'Request origin is not allowed'}), 403
     
     token = request.form.get('token')
     if not token:
-        app.logger.warning(f"Attendance verification attempt without token from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request missing QR token")
         return jsonify({'status': 'error', 'message': 'No token provided'}), 400
     
     payload = verify_qr_token(token)
@@ -276,7 +333,8 @@ def verify_attendance():
         return jsonify({'status': 'error', 'message': 'Invalid or expired token'}), 400
     
     liveness_passed = request.form.get('liveness_passed', 'false').lower() == 'true'
-    liveness_score = request.form.get('liveness_score', '0')
+    # Client-provided liveness scores are untrusted; do not persist them as verified scores.
+    liveness_score = None
     
     if not liveness_passed: 
         return jsonify({'status': 'error', 'message': 'Liveness check failed'}), 400
@@ -285,7 +343,7 @@ def verify_attendance():
     longitude = request.form.get('longitude')
     
     if not latitude or not longitude:
-        app.logger.warning(f"Attendance verification without location from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request missing location")
         return jsonify({'status': 'error', 'message': 'Location is required to mark attendance'}), 400
     
     try:
@@ -301,7 +359,7 @@ def verify_attendance():
         latitude = str(latitude_float)
         longitude = str(longitude_float)
     except (ValueError, TypeError):
-        app.logger.warning(f"Non-numeric location values from IP {get_remote_address()}")
+        app.logger.warning("Attendance verification request contained invalid location values")
         return jsonify({'status': 'error', 'message': 'Invalid location format'}), 400
     
     file = request.files.get('photo')
@@ -324,7 +382,7 @@ def verify_attendance():
         if img is None:
             return jsonify({'status': 'error', 'message': 'Could not decode image'}), 400
     except Exception as e:
-        app.logger.error(f"Error decoding image: {str(e)}")
+        app.logger.error("%s: %s", "Error decoding image", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Could not process image'}), 400
     
     height, width = img.shape[:2]
@@ -356,7 +414,7 @@ def verify_attendance():
                 'message': 'No face found in image. Please ensure your face is clearly visible and try again.'
             }), 400
     except Exception as e:
-        app.logger.error(f"Error during face detection: {str(e)}", exc_info=not config.IS_PRODUCTION)
+        app.logger.error("%s: %s", "Error during face detection", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Face detection error. Please try again.'}), 500
     
     try:
@@ -371,7 +429,7 @@ def verify_attendance():
         
         app.logger.info(f"Face verification: Found {len(student_embeddings)} embeddings")
     except Exception as e:
-        app.logger.error(f"Error retrieving student embeddings: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error retrieving student embeddings", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Database error. Please try again.'}), 500
     
     best_distance_overall = float('inf')
@@ -393,7 +451,7 @@ def verify_attendance():
                 best_match_name = student_names[min_idx]
         
         except Exception as ex:
-            app.logger.error(f"Error during face comparison: {str(ex)}", exc_info=not config.IS_PRODUCTION)
+            app.logger.error("%s: %s", "Error during face comparison", type(ex).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({
                 'status': 'error',
                 'message': 'Face recognition error. Please try again.'
@@ -408,7 +466,7 @@ def verify_attendance():
     
     match_enroll = best_match_enroll
     match_name = best_match_name
-    app.logger.info(f"Face matched: {match_name} ({match_enroll})")
+    app.logger.info("Face verification matched an enrolled student")
     
     try:
         today = datetime.datetime.now().strftime('%Y-%m-%d')
@@ -421,14 +479,14 @@ def verify_attendance():
                     'student_name': match_name
                 }), 200
     except Exception as e:
-        app.logger.error(f"Error checking attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error checking attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
     
     try:
         now = datetime.datetime.now()
         date_str = now.strftime('%Y-%m-%d')
         time_str = now.strftime('%H:%M:%S')
         
-        AttendanceModel.add(
+        attendance_saved, attendance_message = AttendanceModel.add_once(
             enroll_no=match_enroll,
             name=match_name,
             date=date_str,
@@ -437,8 +495,12 @@ def verify_attendance():
             longitude=longitude,
             liveness_score=liveness_score
         )
+        if not attendance_saved:
+            if attendance_message == 'Attendance already marked for this student today':
+                return jsonify({'status': 'warning', 'message': f'Attendance already marked for {match_name} today', 'student_name': match_name}), 200
+            return jsonify({'status': 'error', 'message': 'Failed to save attendance'}), 500
     except Exception as e:
-        app.logger.error(f"Error adding attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error adding attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to save attendance'}), 500
     
     return jsonify({
@@ -450,119 +512,123 @@ def verify_attendance():
     })
 
 @main_bp.route('/api/students', methods=['GET'])
-@login_required
+@admin_required
 def get_students():
     """Get all students"""
     try:
         students = StudentModel.get_all()
+        # Biometric embeddings and password hashes must never leave the server.
+        for student in students:
+            student.pop('face_embedding', None)
+            student.pop('password_hash', None)
         return jsonify({'status': 'success', 'students': students})
     except Exception as e:
-        app.logger.error(f"Error retrieving students: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving students", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve students'}), 500
 
 @main_bp.route('/api/students/add', methods=['POST'])
-@login_required
+@admin_required
 def add_student():
-    """Add new student"""
+    """Add a student after validating and temporarily staging the uploaded image."""
+    filename = None
+    stored = False
+    storage = None
     try:
         enroll_no = request.form.get('enroll_no', '').strip()
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
-        
-        if not enroll_no or not name or not class_name: 
+        email = request.form.get('email', '').strip().lower()
+        if not enroll_no or not name or not class_name:
             return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
-        
         photo = request.files.get('photo')
-        if not photo: 
+        if not photo or not photo.filename:
             return jsonify({'status': 'error', 'message': 'Photo is required'}), 400
-        
         if not allowed_file(photo.filename):
             return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
-        
-        uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-        os.makedirs(uploads_dir, exist_ok=True)
-        
-        file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
-        random_id = uuid.uuid4().hex
-        filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
-        photo_path = os.path.join(uploads_dir, filename)
-        photo.save(photo_path)
-        
-        face_embedding = compute_face_embedding(photo_path)
-        if face_embedding is None:
-            if os.path.exists(photo_path):
-                os.remove(photo_path)
-            return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
-        
-        success, message = StudentModel.add(
-            enroll_no=enroll_no,
-            name=name,
-            class_name=class_name,
-            photo_filename=filename,
-            face_embedding=face_embedding,
-            metadata=metadata
-        )
-        
-        if success:
-            return jsonify({'status': 'success', 'message': message})
-        else:
-            if os.path.exists(photo_path):
-                os.remove(photo_path)
-            return jsonify({'status': 'error', 'message': message}), 400
+        extension = os.path.splitext(photo.filename)[1].lower()
+        filename = 'student_' + enroll_no[:80] + '_' + uuid.uuid4().hex + extension
+        filename = secure_filename(filename)
+        with tempfile.TemporaryDirectory(prefix='marksmart-photo-') as work_dir:
+            staged_path = os.path.join(work_dir, 'photo' + extension)
+            photo.save(staged_path)
+            if not validate_image_file(staged_path):
+                return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
+            face_embedding = compute_face_embedding(staged_path)
+            if face_embedding is None:
+                return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
+            storage = get_storage()
+            storage.save_upload_path(staged_path, filename)
+            stored = True
+            success, message = StudentModel.add(enroll_no=enroll_no, name=name, class_name=class_name, photo_filename=filename, face_embedding=face_embedding, email=email or None, metadata=metadata)
+            if not success:
+                storage.delete_upload(filename)
+                stored = False
+                return jsonify({'status': 'error', 'message': message}), 400
+        return jsonify({'status': 'success', 'message': 'Student added successfully'})
     except Exception as e:
-        app.logger.error(f"Error adding student: {str(e)}")
+        if stored and storage and filename:
+            try:
+                storage.delete_upload(filename)
+            except Exception:
+                app.logger.error('Unable to remove an unreferenced student upload')
+        app.logger.error('Error adding student: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to add student'}), 500
 
 @main_bp.route('/api/students/edit/<enroll_no>', methods=['POST'])
-@login_required
+@admin_required
 def edit_student(enroll_no):
-    """Edit student"""
+    """Update student details; stage replacement photos outside persistent storage."""
+    photo_filename = None
+    stored = False
+    student_updated = False
+    storage = None
     try:
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
-        
+        email = request.form.get('email', '').strip().lower()
         face_embedding = None
-        photo_filename = None
-        
         photo = request.files.get('photo')
-        if photo and allowed_file(photo.filename):
-            uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-            os.makedirs(uploads_dir, exist_ok=True)
-            
-            file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
-            random_id = uuid.uuid4().hex
-            filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
-            photo_path = os.path.join(uploads_dir, filename)
-            photo.save(photo_path)
-            photo_filename = filename
-            face_embedding = compute_face_embedding(photo_path)
-            
-            if face_embedding is None:
-                if os.path.exists(photo_path):
-                    os.remove(photo_path)
-                return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
-        
-        success, message = StudentModel.update(
-            enroll_no=enroll_no,
-            name=name if name else None,
-            class_name=class_name if class_name else None,
-            photo_filename=photo_filename,
-            face_embedding=face_embedding,
-            metadata=metadata if metadata else None
-        )
-        
-        if success:
-            return jsonify({'status': 'success', 'message': message})
-        else:
+        if photo and photo.filename:
+            if not allowed_file(photo.filename):
+                return jsonify({'status': 'error', 'message': 'Invalid file type'}), 400
+            extension = os.path.splitext(photo.filename)[1].lower()
+            photo_filename = secure_filename('student_' + enroll_no[:80] + '_' + uuid.uuid4().hex + extension)
+            with tempfile.TemporaryDirectory(prefix='marksmart-photo-edit-') as work_dir:
+                staged_path = os.path.join(work_dir, 'photo' + extension)
+                photo.save(staged_path)
+                if not validate_image_file(staged_path):
+                    return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
+                face_embedding = compute_face_embedding(staged_path)
+                if face_embedding is None:
+                    return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
+                storage = get_storage()
+                storage.save_upload_path(staged_path, photo_filename)
+                stored = True
+        success, message = StudentModel.update(enroll_no=enroll_no, name=name if name else None, class_name=class_name if class_name else None, photo_filename=photo_filename, face_embedding=face_embedding, metadata=metadata if metadata else None)
+        if not success:
+            if stored and storage and photo_filename:
+                storage.delete_upload(photo_filename)
+                stored = False
             return jsonify({'status': 'error', 'message': message}), 400
+        student_updated = True
+        if 'email' in request.form:
+            with get_db() as conn:
+                cursor = conn.cursor()
+                cursor.execute('UPDATE students SET email = ? WHERE enroll_no = ?', (email or None, enroll_no))
+        return jsonify({'status': 'success', 'message': message})
     except Exception as e:
-        app.logger.error(f"Error editing student: {str(e)}")
+        if stored and not student_updated and storage and photo_filename:
+            try:
+                storage.delete_upload(photo_filename)
+            except Exception:
+                app.logger.error('Unable to remove an unreferenced replacement photo')
+        app.logger.error('Error editing student: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to edit student'}), 500
 
 @main_bp.route('/api/students/delete/<enroll_no>', methods=['POST'])
-@login_required
+@admin_required
 def delete_student(enroll_no):
     """Delete student"""
     try: 
@@ -572,124 +638,153 @@ def delete_student(enroll_no):
         else:
             return jsonify({'status': 'error', 'message': message}), 400
     except Exception as e:
-        app.logger.error(f"Error deleting student: {str(e)}")
+        app.logger.error("%s: %s", "Error deleting student", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to delete student'}), 500
 
 @main_bp.route('/api/students/bulk_upload', methods=['POST'])
-@login_required
+@admin_required
 def bulk_upload_students():
-    """Bulk upload students from Excel"""
+    """Bulk upload students with archive validation and guaranteed temp cleanup."""
     excel_file = request.files.get('excel_file')
-    if not excel_file:
-        return jsonify({'status': 'error', 'message': 'No Excel file provided'}), 400
-    
-    uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
+    if not excel_file or not excel_file.filename or not excel_file.filename.lower().endswith(('.xlsx', '.xls')):
+        return jsonify({'status': 'error', 'message': 'A valid Excel file is required'}), 400
+
+    uploads_dir = os.path.abspath(config.UPLOADS_DIR)
     os.makedirs(uploads_dir, exist_ok=True)
-    
-    excel_path = os.path.join(uploads_dir, f"temp_{secrets.token_hex(8)}.xlsx")
-    excel_file.save(excel_path)
-    
+    success_count = 0
+    error_count = 0
+    errors = []
     try:
-        df = pd.read_excel(excel_path)
-        required_columns = ['enroll_no', 'name', 'class']
-        if not all(col in df.columns for col in required_columns):
-            return jsonify({'status': 'error', 'message': f'Excel must have columns: {", ".join(required_columns)}'}), 400
-        
-        photos_zip = request.files.get('photos_zip')
-        photos_dict = {}
-        zip_path = None
-        if photos_zip:
-            zip_path = os.path.join(uploads_dir, f"temp_{secrets.token_hex(8)}.zip")
-            photos_zip.save(zip_path)
-            try:
-                with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                    zip_ref.extractall(uploads_dir)
-                    for file in zip_ref.namelist():
-                        if file.lower().endswith(('.jpg', '.jpeg', '.png')):
-                            enroll_no_from_zip = os.path.splitext(os.path.basename(file))[0]
-                            photos_dict[enroll_no_from_zip] = os.path.join(uploads_dir, file)
-            except zipfile.BadZipFile:
-                return jsonify({'status': 'error', 'message': 'Invalid ZIP file'}), 400
-        
-        success_count = 0
-        error_count = 0
-        errors = []
-        
-        for _, row in df.iterrows():
-            enroll_no = str(row['enroll_no']).strip()
-            name = str(row['name']).strip()
-            class_name = str(row['class']).strip()
-            photo_filename = str(row.get('photo_filename', '')).strip()
-            metadata = str(row.get('metadata', '')).strip()
-            
-            photo_path = None
-            if enroll_no in photos_dict: 
-                photo_path = photos_dict[enroll_no]
-            elif photo_filename:
-                photo_path = os.path.join(uploads_dir, photo_filename)
-                if not os.path.exists(photo_path):
-                    photo_path = None
-            
-            if not photo_path or not os.path.exists(photo_path):
-                errors.append(f"{enroll_no}: Photo not found")
-                error_count += 1
-                continue
-            
-            face_embedding = compute_face_embedding(photo_path)
-            if face_embedding is None:
-                errors.append(f"{enroll_no}: No face detected in photo")
-                error_count += 1
-                continue
-            
-            file_ext = os.path.splitext(photo_path)[1] if '.' in photo_path else '.jpg'
-            random_id = uuid.uuid4().hex
-            final_filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
-            final_path = os.path.join(uploads_dir, final_filename)
-            
-            try:
-                shutil.copy2(photo_path, final_path)
-            except Exception as e:
-                errors.append(f"{enroll_no}: Failed to copy photo")
-                error_count += 1
-                continue
-            
-            success, message = StudentModel.add(
-                enroll_no=enroll_no,
-                name=name,
-                class_name=class_name,
-                photo_filename=final_filename,
-                face_embedding=face_embedding,
-                metadata=metadata
-            )
-            
-            if success: 
-                success_count += 1
-            else:
-                errors.append(f"{enroll_no}: {message}")
-                error_count += 1
-        
-        if os.path.exists(excel_path):
-            os.remove(excel_path)
-        if zip_path and os.path.exists(zip_path):
-            os.remove(zip_path)
-        
+        # TemporaryDirectory removes the Excel, ZIP and extracted staging files
+        # on every return path, including malformed archives and exceptions.
+        with tempfile.TemporaryDirectory(prefix='marksmart-bulk-') as work_dir:
+            excel_extension = '.xls' if excel_file.filename.lower().endswith('.xls') else '.xlsx'
+            excel_path = os.path.join(work_dir, 'students' + excel_extension)
+            excel_file.save(excel_path)
+            excel_engine = 'xlrd' if excel_extension == '.xls' else 'openpyxl'
+            df = pd.read_excel(excel_path, engine=excel_engine)
+            required_columns = {'enroll_no', 'name', 'class'}
+            if not required_columns.issubset(set(df.columns)):
+                return jsonify({'status': 'error', 'message': 'Excel must contain enroll_no, name and class columns'}), 400
+            if len(df.index) > 5000:
+                return jsonify({'status': 'error', 'message': 'Excel file contains too many rows (maximum 5000)'}), 400
+
+            photos_dict = {}
+            photos_zip = request.files.get('photos_zip')
+            if photos_zip and photos_zip.filename:
+                zip_path = os.path.join(work_dir, 'photos.zip')
+                photos_zip.save(zip_path)
+                staged_photos = os.path.join(work_dir, 'photos')
+                os.makedirs(staged_photos, exist_ok=True)
+                try:
+                    with zipfile.ZipFile(zip_path, 'r') as archive:
+                        archive_members = archive.infolist()
+                        if len(archive_members) > 5000:
+                            raise ValueError('ZIP contains too many entries')
+                        members = [info for info in archive_members if not info.is_dir()]
+                        if len(members) > 5000:
+                            raise ValueError('ZIP contains too many files')
+                        total_size = 0
+                        for info in members:
+                            raw_name = info.filename.replace('\\', '/')
+                            normalized = posixpath.normpath(raw_name)
+                            if not safe_archive_member(info) or normalized in ('.', '..'):
+                                raise ValueError('ZIP contains an unsafe file path')
+                            if not normalized.lower().endswith(('.jpg', '.jpeg', '.png')):
+                                continue
+                            if info.file_size > 10 * 1024 * 1024:
+                                raise ValueError('An image in the ZIP exceeds 10 MB')
+                            total_size += info.file_size
+                            if total_size > 100 * 1024 * 1024:
+                                raise ValueError('ZIP expands beyond the 100 MB limit')
+                            enrollment = os.path.splitext(os.path.basename(normalized))[0].strip()
+                            if not enrollment or enrollment in photos_dict:
+                                raise ValueError('ZIP has an empty or duplicate enrollment filename')
+                            staged_path = os.path.join(staged_photos, uuid.uuid4().hex + os.path.splitext(normalized)[1].lower())
+                            with archive.open(info, 'r') as source, open(staged_path, 'xb') as target:
+                                copied = 0
+                                while True:
+                                    chunk = source.read(1024 * 1024)
+                                    if not chunk:
+                                        break
+                                    copied += len(chunk)
+                                    if copied > info.file_size or copied > 10 * 1024 * 1024:
+                                        raise ValueError('ZIP member exceeded its declared size')
+                                    target.write(chunk)
+                            photos_dict[enrollment] = staged_path
+                except (zipfile.BadZipFile, RuntimeError, ValueError) as archive_error:
+                    return jsonify({'status': 'error', 'message': str(archive_error) if config.IS_PRODUCTION else 'Invalid or unsafe ZIP archive'}), 400
+
+            for _, row in df.iterrows():
+                enroll_no = str(row.get('enroll_no', '')).strip()
+                name = str(row.get('name', '')).strip()
+                class_name = str(row.get('class', '')).strip()
+                photo_filename = str(row.get('photo_filename', '')).strip()
+                metadata = str(row.get('metadata', '')).strip()
+                email_value = str(row.get('email', '')).strip().lower()
+                email = email_value if email_value and email_value not in ('nan', 'none') else None
+                if not enroll_no or not name:
+                    errors.append('A row is missing enrollment number or name')
+                    error_count += 1
+                    continue
+
+                photo_path = photos_dict.get(enroll_no)
+                if not photo_path and photo_filename:
+                    # Only allow a plain filename located directly inside uploads.
+                    if os.path.basename(photo_filename) == photo_filename and '/' not in photo_filename and '\\\\' not in photo_filename:
+                        candidate = os.path.realpath(os.path.join(uploads_dir, photo_filename))
+                        if os.path.commonpath([uploads_dir, candidate]) == uploads_dir and os.path.isfile(candidate):
+                            photo_path = candidate
+                if not photo_path or not os.path.isfile(photo_path) or not validate_image_file(photo_path):
+                    errors.append(f'{enroll_no}: Photo missing or invalid')
+                    error_count += 1
+                    continue
+
+                face_embedding = compute_face_embedding(photo_path)
+                if face_embedding is None:
+                    errors.append(f'{enroll_no}: No face detected in photo')
+                    error_count += 1
+                    continue
+
+                ext = os.path.splitext(photo_path)[1].lower()
+                final_filename = secure_filename(f'student_{enroll_no[:80]}_{uuid.uuid4().hex}{ext}')
+                final_path = os.path.join(uploads_dir, final_filename)
+                try:
+                    shutil.copyfile(photo_path, final_path)
+                    storage = get_storage()
+                    if storage.is_remote:
+                        storage.save_upload_path(final_path, final_filename)
+                        os.remove(final_path)
+                    success, message = StudentModel.add(
+                        enroll_no=enroll_no, name=name, class_name=class_name,
+                        photo_filename=final_filename, face_embedding=face_embedding, email=email, metadata=metadata
+                    )
+                    if success:
+                        success_count += 1
+                    else:
+                        if storage.is_remote:
+                            storage.delete_upload(final_filename)
+                        elif os.path.exists(final_path):
+                            os.remove(final_path)
+                        errors.append(f'{enroll_no}: {message}')
+                        error_count += 1
+                except Exception:
+                    if os.path.exists(final_path):
+                        os.remove(final_path)
+                    errors.append(f'{enroll_no}: Failed to save student photo')
+                    error_count += 1
+
         return jsonify({
             'status': 'success',
             'message': f'Processed {success_count} students, {error_count} errors',
-            'success_count': success_count,
-            'error_count': error_count,
-            'errors': errors[:10]
+            'success_count': success_count, 'error_count': error_count, 'errors': errors[:10]
         })
-        
-    except Exception as e: 
-        app.logger.error(f"Error processing bulk upload: {str(e)}", exc_info=True)
-        if os.path.exists(excel_path):
-            os.remove(excel_path)
-        error_msg = 'Error processing file. Please check format.' if config.IS_PRODUCTION else str(e)
-        return jsonify({'status': 'error', 'message': error_msg}), 500
+    except Exception as exc:
+        app.logger.error('Bulk upload failed: %s', type(exc).__name__, exc_info=not config.IS_PRODUCTION)
+        return jsonify({'status': 'error', 'message': 'Error processing file. Please check the format and try again.'}), 500
 
 @main_bp.route('/api/attendance', methods=['GET'])
-@login_required
+@admin_required
 def get_attendance():
     """Get attendance records with optional filters"""
     try:
@@ -721,22 +816,22 @@ def get_attendance():
         
         return jsonify({'status': 'success', 'records': records})
     except Exception as e:
-        app.logger.error(f"Error retrieving attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/today', methods=['GET'])
-@login_required
+@admin_required
 def get_today_attendance():
     """Get today's attendance"""
     try:
         records = AttendanceModel.get_today()
         return jsonify({'status': 'success', 'records': records, 'count': len(records)})
     except Exception as e:
-        app.logger.error(f"Error retrieving attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error retrieving attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to retrieve attendance'}), 500
 
 @main_bp.route('/api/attendance/delete/<int:index>', methods=['POST'])
-@login_required
+@admin_required
 def delete_attendance(index):
     """Delete attendance record by index"""
     try:
@@ -746,11 +841,11 @@ def delete_attendance(index):
         else:
             return jsonify({'status': 'error', 'message': 'Record not found'}), 404
     except Exception as e:
-        app.logger.error(f"Error deleting attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error deleting attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to delete'}), 500
 
 @main_bp.route('/api/attendance/export', methods=['GET'])
-@login_required
+@admin_required
 def export_attendance():
     """Export attendance to Excel"""
     try:
@@ -776,11 +871,11 @@ def export_attendance():
         return send_file(output, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         as_attachment=True, download_name=filename)
     except Exception as e:
-        app.logger.error(f"Error exporting attendance: {str(e)}")
+        app.logger.error("%s: %s", "Error exporting attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to export'}), 500
 
 @main_bp.route('/api/dashboard/stats', methods=['GET'])
-@login_required
+@admin_required
 def dashboard_stats():
     """Get dashboard statistics"""
     try:
@@ -815,11 +910,11 @@ def dashboard_stats():
             'monthly_stats': monthly_stats
         })
     except Exception as e:
-        app.logger.error(f"Error computing stats: {str(e)}")
+        app.logger.error("%s: %s", "Error computing stats", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to compute stats'}), 500
 
 @main_bp.route('/feedback', methods=['GET', 'POST'])
-@login_required
+@admin_required
 def feedback():
     """Feedback page"""
     if request.method == 'POST':
@@ -833,72 +928,106 @@ def feedback():
             FeedbackModel.add(name, message)
             return jsonify({'status': 'success', 'message': 'Feedback submitted'})
         except Exception as e:
-            app.logger.error(f"Error submitting feedback: {str(e)}")
+            app.logger.error("%s: %s", "Error submitting feedback", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Failed to submit feedback'}), 500
     
     return render_template('feedback.html')
 
 @main_bp.route('/student/register', methods=['GET', 'POST'])
+@limiter.limit("5 per hour")
 def student_register():
-    """Student self-registration"""
-    if request.method == 'POST':
+    """Activate only pre-provisioned student accounts after email ownership verification."""
+    serializer = URLSafeTimedSerializer(config.SECRET_KEY, salt="marksmart-student-activation")
+    token = request.args.get("token") or request.form.get("token", "")
+
+    if request.method == "GET":
+        if token:
+            try:
+                payload = serializer.loads(token, max_age=900)
+                student = StudentModel.get_by_enroll(payload.get("enroll_no", ""))
+                if (not student or student.get("password_hash")
+                    or (student.get("email") or "").lower() != payload.get("email")
+                    or student.get("name", "").casefold() != payload.get("name", "").casefold()):
+                    raise BadSignature("Student activation no longer valid")
+                return render_template("student_register.html", show_password_form=True, registration_token=token)
+            except (BadSignature, SignatureExpired, AttributeError):
+                return render_template("student_register.html", registration_error="Activation link is invalid or expired.")
+        return render_template("student_register.html", show_password_form=False)
+
+    if token:
         try:
-            enroll_no = request.form.get('enroll_no', '').strip()
-            name = request.form.get('name', '').strip()
-            password = request.form.get('password', '')
-            confirm_password = request.form.get('confirm_password', '')
-            email = request.form.get('email', '').strip().lower()
-            class_name = request.form.get('class', '').strip()
-            
-            if not enroll_no or not name or not password: 
-                return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
-            
-            if password != confirm_password:
-                return jsonify({'status': 'error', 'message': 'Passwords do not match'}), 400
-            
-            is_valid, error_msg = validate_password(password)
-            if not is_valid:
-                return jsonify({'status': 'error', 'message': error_msg}), 400
-            
-            existing_student = StudentModel.get_by_enroll(enroll_no)
-            if existing_student:
-                if existing_student.get('password_hash'):
-                    return jsonify({'status': 'error', 'message': 'Already registered'}), 400
-                else:
-                    password_hash = hash_password(password)
-                    success, message = StudentModel.update(enroll_no, name=name, class_name=class_name or None)
-                    if success:
-                        with get_db() as conn:
-                            cursor = conn.cursor()
-                            cursor.execute('UPDATE students SET password_hash = ?, email = ? WHERE enroll_no = ?',
-                                         (password_hash, email if email else None, enroll_no))
-                            conn.commit()
-                        app.logger.info(f"Student registered: {enroll_no}")
-                        return jsonify({'status': 'success', 'message': 'Registration successful'})
-                    return jsonify({'status': 'error', 'message': message}), 400
-            
-            password_hash = hash_password(password)
-            success, message = StudentModel.add(
-                enroll_no=enroll_no,
-                name=name,
-                class_name=class_name,
-                photo_filename='',
-                face_embedding=None,
-                password_hash=password_hash,
-                email=email if email else None,
-                metadata=''
+            payload = serializer.loads(token, max_age=900)
+        except (BadSignature, SignatureExpired):
+            return jsonify({"status": "error", "message": "Activation link is invalid or expired. Request a new one."}), 400
+        enroll_no = payload.get("enroll_no", "")
+        student = StudentModel.get_by_enroll(enroll_no)
+        if (not student or student.get("password_hash")
+            or student.get("email", "").lower() != payload.get("email")
+            or student.get("name", "").casefold() != payload.get("name", "").casefold()):
+            return jsonify({"status": "error", "message": "Student activation is no longer available."}), 400
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        if password != confirm_password:
+            return jsonify({"status": "error", "message": "Passwords do not match."}), 400
+        is_valid, error_msg = validate_password(password)
+        if not is_valid:
+            return jsonify({"status": "error", "message": error_msg}), 400
+        password_hash = hash_password(password)
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE students SET password_hash = ? WHERE enroll_no = ? AND password_hash IS NULL",
+                (password_hash, enroll_no),
             )
-            
-            if success:
-                app.logger.info(f"Student registered: {enroll_no}")
-                return jsonify({'status': 'success', 'message': 'Registration successful'})
-            else:
-                return jsonify({'status': 'error', 'message': message}), 400
-        except Exception as e:
-            app.logger.error(f"Error during registration: {str(e)}")
-            return jsonify({'status': 'error', 'message': 'Registration failed'}), 500
-    
-    return render_template('student_register.html')
+            if cursor.rowcount != 1:
+                return jsonify({"status": "error", "message": "Student account has already been activated."}), 409
+        app.logger.info("Student account activated")
+        return jsonify({"status": "success", "message": "Registration complete. You can now sign in."})
+
+    enroll_no = request.form.get("enroll_no", "").strip()
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    if not enroll_no or not name or not email:
+        return jsonify({"status": "error", "message": "Enrollment number, registered name and email are required."}), 400
+
+    student = StudentModel.get_by_enroll(enroll_no)
+    if not student or student.get("password_hash"):
+        return jsonify({"status": "error", "message": "A matching unactivated student record was not found. Contact your administrator."}), 400
+    registered_email = (student.get("email") or "").strip().lower()
+    if not registered_email or registered_email != email or student.get("name", "").strip().casefold() != name.casefold():
+        return jsonify({"status": "error", "message": "The details do not match the student record. Contact your administrator."}), 400
+    if not (config.SMTP_HOST and config.SMTP_FROM and config.PUBLIC_BASE_URL):
+        return jsonify({"status": "error", "message": "Student email verification is not configured. Contact your administrator."}), 503
+
+    activation_token = serializer.dumps({
+        "enroll_no": enroll_no,
+        "email": registered_email,
+        "name": student.get("name", ""),
+    })
+    activation_path = url_for("main.student_register", token=activation_token)
+    activation_url = build_public_url(config.PUBLIC_BASE_URL, activation_path)
+    if not activation_url:
+        return jsonify({"status": "error", "message": "Account activation email is not configured. Contact your administrator."}), 503
+    message = EmailMessage()
+    message["Subject"] = "Activate your MarkSmart student account"
+    message["From"] = config.SMTP_FROM
+    message["To"] = registered_email
+    message.set_content(
+        "A MarkSmart student account activation was requested.\n\n"
+        f"Open this link within 15 minutes:\n{activation_url}\n\n"
+        "If you did not request this, ignore this email."
+    )
+    try:
+        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=15) as server:
+            if config.SMTP_USE_TLS:
+                server.starttls()
+            if config.SMTP_USERNAME:
+                server.login(config.SMTP_USERNAME, config.SMTP_PASSWORD)
+            server.send_message(message)
+    except Exception as exc:
+        app.logger.error("Student activation email delivery failed: %s", type(exc).__name__)
+        return jsonify({"status": "error", "message": "Unable to send verification email. Try again later."}), 503
+    return jsonify({"status": "success", "message": "A verification link has been sent to the email registered by your administrator."})
 
 @main_bp.route('/student/login', methods=['GET', 'POST'])
 def student_login():
@@ -913,7 +1042,7 @@ def student_login():
             
             student = StudentModel.get_by_enroll(enroll_no)
             if not student:
-                app.logger.warning(f"Login attempt for non-existent: {enroll_no}")
+                app.logger.warning("Student login rejected: account not found")
                 return jsonify({'status': 'error', 'message': 'Invalid credentials'}), 401
             
             password_hash = student.get('password_hash')
@@ -921,16 +1050,16 @@ def student_login():
                 return jsonify({'status': 'error', 'message': 'Account not activated'}), 401
             
             if not verify_password(password, password_hash):
-                app.logger.warning(f"Failed login for: {enroll_no}")
+                app.logger.warning("Student login rejected: invalid credentials")
                 return jsonify({'status': 'error', 'message': 'Invalid credentials'}), 401
             
             student_user = StudentUser(enroll_no)
             flask_login_user(student_user, remember=True)
-            app.logger.info(f"Student logged in: {enroll_no}")
+            app.logger.info("Student login successful")
             # FIX 2: Removed space after main.
             return jsonify({'status': 'success', 'message': 'Login successful', 'redirect': url_for('main.student_dashboard')})
         except Exception as e: 
-            app.logger.error(f"Error during login: {str(e)}")
+            app.logger.error("%s: %s", "Error during login", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             return jsonify({'status': 'error', 'message': 'Login failed'}), 500
     
     return render_template('student_login.html')
@@ -964,7 +1093,7 @@ def student_required(f):
                     return jsonify({'status': 'error', 'message': 'Access required'}), 403
                 return redirect(url_for('main.student_login'))
         except Exception as e:
-            app.logger.error(f"Error in student_required: {str(e)}")
+            app.logger.error("%s: %s", "Error in student_required", type(e).__name__, exc_info=not config.IS_PRODUCTION)
             if request.is_json:
                 return jsonify({'status': 'error', 'message': 'Access required'}), 403
             return redirect(url_for('main.student_login'))
@@ -1009,7 +1138,7 @@ def student_dashboard():
             }
         })
     except Exception as e:
-        app.logger.error(f"Error loading dashboard: {str(e)}")
+        app.logger.error("%s: %s", "Error loading dashboard", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to load'}), 500
 
 @app.route('/auth', methods=['GET'])
@@ -1049,11 +1178,18 @@ def unified_auth_api():
         if mode == "register":
             if password != confirm_password:
                 return jsonify({"status": "error", "message": "Passwords do not match"}), 400
+            if role == "admin" and (len(password) < 12 or len(password.encode("utf-8")) > 72):
+                return jsonify({"status": "error", "message": "Administrator passwords must be 12 to 72 UTF-8 bytes."}), 400
 
         if role == "student":
             enroll_no = username
 
             if mode == "register":
+                return jsonify({
+                    "status": "error",
+                    "message": "Student activation requires an administrator-preloaded record and email verification.",
+                    "redirect": url_for("main.student_register"),
+                }), 403
                 existing = StudentModel.get_by_enroll(enroll_no)
                 if existing and existing.get("password_hash"):
                     return jsonify({"status": "error", "message": "Already registered"}), 400
@@ -1079,7 +1215,7 @@ def unified_auth_api():
                             (password_hash, email, str(enroll_no)),
                         )
                         conn.commit()
-                    app.logger.info(f"Student registered: {enroll_no}")
+                    app.logger.info("Student account activation completed")
                     return jsonify({"status": "success", "message": "Registration successful"})
 
                 password_hash = hash_password(password)
@@ -1094,14 +1230,14 @@ def unified_auth_api():
                     metadata="",
                 )
                 if success:
-                    app.logger.info(f"Student registered: {enroll_no}")
+                    app.logger.info("Student account activation completed")
                     return jsonify({"status": "success", "message": "Registration successful"})
                 return jsonify({"status": "error", "message": message}), 400
 
             # Login
             student = StudentModel.get_by_enroll(enroll_no)
             if not student: 
-                app.logger.warning(f"Login for non-existent: {enroll_no}")
+                app.logger.warning("Student login rejected: account not found")
                 return jsonify({"status": "error", "message": "Invalid credentials"}), 401
 
             password_hash = student.get("password_hash")
@@ -1109,12 +1245,12 @@ def unified_auth_api():
                 return jsonify({"status": "error", "message": "Not activated"}), 401
 
             if not verify_password(password, password_hash):
-                app.logger.warning(f"Failed login: {enroll_no}")
+                app.logger.warning("Student login rejected: invalid credentials")
                 return jsonify({"status": "error", "message": "Invalid credentials"}), 401
 
             student_user = StudentUser(enroll_no)
             flask_login_user(student_user, remember=True)
-            app.logger.info(f"Student logged in: {enroll_no}")
+            app.logger.info("Student login successful")
             # FIX 4: Removed space after main.
             return jsonify(
                 {"status": "success", "message": "Login successful", "redirect": url_for("main.student_dashboard")}
@@ -1129,7 +1265,7 @@ def unified_auth_api():
             return jsonify({"status": "error", "message": "Invalid department code"}), 401
 
         if mode == "register":
-            blocked_usernames = ["admin", "administrator", "root", "system", "service", "support"]
+            blocked_usernames = ["admin", "administrator", "root", "system", "service", "support"] + config.ADMIN_USERNAMES
             if username.lower() in blocked_usernames: 
                 return jsonify({"status": "error", "message": "Username not allowed"}), 400
 
@@ -1141,7 +1277,7 @@ def unified_auth_api():
             password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
             success, message = UserModel.add(email, username, password_hash)
             if success:
-                app.logger.info(f"Admin registered: {username}")
+                app.logger.info("Administrator account registered")
                 return jsonify({"status": "success", "message": "Registration successful"})
             return jsonify({"status": "error", "message": message}), 400
 
@@ -1153,22 +1289,22 @@ def unified_auth_api():
                 if bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8")):
                     user_obj = User(username)
                     flask_login_user(user_obj, remember=True)
-                    app.logger.info(f"Admin logged in: {username}")
+                    app.logger.info("Administrator login successful")
                     # FIX 5: Removed space after main.
                     return jsonify(
                         {"status": "success", "message": "Login successful", "redirect": url_for("main.dashboard")}
                     )
                 else:
-                    app.logger.warning(f"Failed admin login: {username}")
+                    app.logger.warning("Administrator login rejected: invalid credentials")
                     return jsonify({"status": "error", "message": "Invalid credentials"}), 401
             except Exception as e:
-                app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
+                app.logger.error("%s: %s", "Error checking password", type(e).__name__, exc_info=not config.IS_PRODUCTION)
                 return jsonify({"status": "error", "message": "Auth error"}), 500
 
-        app.logger.warning(f"Login for non-existent admin: {username}")
+        app.logger.warning("Administrator login rejected: account not found")
         return jsonify({"status": "error", "message": "Invalid credentials"}), 401
     except Exception as e:
-        app.logger.error(f"Error in auth: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error in auth", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({"status": "error", "message": "Auth error"}), 500
 
 @main_bp.route('/admin/chatbot', methods=['GET'])
@@ -1193,7 +1329,7 @@ def chatbot_student_summary():
         if not query:
             return jsonify({'status': 'error', 'message': 'Query required'}), 400
         
-        app.logger.info(f"Chatbot query from '{current_user.username}': {query}")
+        app.logger.info("Administrator chatbot request received")
         
         student = get_student_by_enroll_or_name(query)
         if not student:
@@ -1207,7 +1343,7 @@ def chatbot_student_summary():
         
         summary = generate_gemini_summary(stats)
         
-        app.logger.info(f"Summary for {enroll_no} generated")
+        app.logger.info("Student attendance summary generated")
         
         return jsonify({
             'status': 'success',
@@ -1228,32 +1364,74 @@ def chatbot_student_summary():
             'summary': summary
         })
     except Exception as e:
-        app.logger.error(f"Error in chatbot: {str(e)}", exc_info=True)
+        app.logger.error("%s: %s", "Error in chatbot", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Chatbot error'}), 500
 
 # Register blueprint
 app.register_blueprint(main_bp)
 
+# Apply shared authentication throttles after both blueprints are registered.
+for _endpoint in ('auth.login', 'auth.register', 'auth.forgot_password', 'main.student_login', 'main.student_register'):
+    _view = app.view_functions.get(_endpoint)
+    if _view is not None:
+        app.view_functions[_endpoint] = limiter.limit('5 per minute')(_view)
+
 # Serve uploaded files
+@app.route('/qr/<filename>')
+@admin_required
+def qr_image(filename):
+    """Serve short-lived QR images from local or S3-compatible storage."""
+    try:
+        if not filename or secure_filename(filename) != filename:
+            return jsonify({'status': 'error', 'message': 'Not found'}), 404
+        storage = get_storage()
+        if storage.is_remote:
+            response = redirect(storage.qr_url(filename, expires=300), code=302)
+        else:
+            path = storage.qr_path(filename)
+            if not os.path.isfile(path):
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
+            response = send_file(path, mimetype='image/png', max_age=0)
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+    except Exception:
+        app.logger.warning("QR image retrieval failed")
+        return jsonify({'status': 'error', 'message': 'Not found'}), 404
+
 @app.route('/uploads/<filename>')
 @login_required
 def uploaded_file(filename):
-    """Serve uploaded photos"""
+    """Serve a student photo only to an allowlisted admin or its owning student."""
     try:
-        filename = secure_filename(filename)
-        uploads_dir = getattr(config, 'UPLOADS_DIR', 'uploads')
-        file_path = os.path.join(uploads_dir, filename)
-        
-        if not os.path.exists(file_path) or not os.path.abspath(file_path).startswith(os.path.abspath(uploads_dir)):
-            app.logger.warning(f"Unauthorized access attempt: {filename}")
+        if not filename or secure_filename(filename) != filename or filename in ('.', '..'):
             return jsonify({'status': 'error', 'message': 'Not found'}), 404
-        
-        return send_file(file_path)
-    except Exception as e: 
-        app.logger.error(f"Error serving file: {str(e)}")
+        is_admin = (hasattr(current_user, 'username') and current_user.username.lower() in getattr(config, 'ADMIN_USERNAMES', []))
+        if not is_admin:
+            if getattr(current_user, 'user_type', None) != 'student':
+                return jsonify({'status': 'error', 'message': 'Forbidden'}), 403
+            owner = StudentModel.get_by_enroll(current_user.enroll_no)
+            if not owner or owner.get('photo_filename') != filename:
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
+        storage = get_storage()
+        if storage.is_remote:
+            import mimetypes
+            response = send_file(io.BytesIO(storage.read_upload(filename)), mimetype=mimetypes.guess_type(filename)[0] or 'application/octet-stream', max_age=0)
+        else:
+            uploads_dir = os.path.realpath(config.UPLOADS_DIR)
+            file_path = os.path.realpath(os.path.join(uploads_dir, filename))
+            if os.path.commonpath([uploads_dir, file_path]) != uploads_dir or not os.path.isfile(file_path):
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
+            response = send_file(file_path, conditional=True, max_age=0)
+        response.headers['Cache-Control'] = 'private, no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+    except Exception as e:
+        app.logger.error('Student photo retrieval failed: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Not found'}), 404
 
 # Routes
+
 @app.route('/')
 def index():
     """Root endpoint"""
@@ -1282,7 +1460,7 @@ def not_found_error(error):
 @app.errorhandler(500)
 def internal_error(error):
     """Handle 500"""
-    app.logger.error(f"Internal error: {str(error)}", exc_info=True)
+    app.logger.error("%s: %s", "Internal error", type(error).__name__, exc_info=not config.IS_PRODUCTION)
     if request.is_json:
         msg = 'Error occurred' if config.IS_PRODUCTION else str(error)
         return jsonify({'status': 'error', 'message': msg}), 500
@@ -1293,7 +1471,7 @@ def internal_error(error):
 @app.errorhandler(Exception)
 def handle_exception(error):
     """Handle all exceptions"""
-    app.logger.error(f"Exception: {str(error)}", exc_info=True)
+    app.logger.error("%s: %s", "Exception", type(error).__name__, exc_info=not config.IS_PRODUCTION)
     if request.is_json:
         msg = 'Error occurred' if config.IS_PRODUCTION else str(error)
         return jsonify({'status': 'error', 'message': msg}), 500

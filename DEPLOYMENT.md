@@ -1,398 +1,89 @@
-# MarkSmart - Production Deployment Guide
+# MarkSmart — Production Deployment
 
-This guide covers deploying MarkSmart to a production environment with proper security and performance configurations.
+This document is the overview. **`DEPLOYMENT_PLATFORMS.md` is the authoritative current guide** for Koyeb, Render, Railway, Fly.io, Hugging Face Spaces, Vercel suitability and Docker VPS.
 
-## Table of Contents
+## Supported architecture
 
-1. [Prerequisites](#prerequisites)
-2. [Environment Setup](#environment-setup)
-3. [Security Configuration](#security-configuration)
-4. [Production Server Setup](#production-server-setup)
-5. [HTTPS/SSL Configuration](#httpsssl-configuration)
-6. [Reverse Proxy Setup](#reverse-proxy-setup)
-7. [Monitoring and Logging](#monitoring-and-logging)
-8. [Backup and Maintenance](#backup-and-maintenance)
+MarkSmart is a Python 3.11 Flask/Jinja monolith. Deploy the complete application as a Docker web service. Do not deploy the current full application as a Vercel serverless project.
 
-## Prerequisites
+Persistence modes:
 
-- Python 3.8 or higher
-- Virtual environment
-- Production server (Windows Server, Linux, or cloud platform)
-- Domain name (for HTTPS)
-- SSL certificate (Let's Encrypt recommended)
+1. **Single instance:** SQLite under a persistent mounted `DATA_DIR`, local uploads and QR media under persistent paths.
+2. **Multi-instance:** PostgreSQL through `DATABASE_URL`, S3-compatible private media through `STORAGE_BACKEND=s3`, and shared Redis through `RATELIMIT_STORAGE_URI`. Do not scale replicas that each use independent SQLite files or local media directories.
 
-## Environment Setup
+## Required production configuration
 
-### 1. Install Dependencies
+- `APP_ENV=production`
+- independent strong `SECRET_KEY` and `JWT_SECRET_KEY`
+- `ADMIN_USERNAMES` allowlist
+- `PUBLIC_BASE_URL` canonical HTTPS origin
+- shared Redis `RATELIMIT_STORAGE_URI`, unless the explicit single-instance memory exception is enabled
+- persistent local paths or PostgreSQL + S3-compatible object storage
+- `PROXY_FIX_HOPS` set to the actual trusted reverse-proxy hop count (0 for direct access without a trusted proxy)
 
-```bash
-# Activate virtual environment
-.\venv311\Scripts\Activate.ps1  # Windows PowerShell
-# or
-source venv/bin/activate  # Linux/Mac
+Copy `.env.example` as a reference. Never commit `.env` or provider credentials.
 
-# Install production dependencies
-pip install -r requirements.txt
-```
-
-### 2. Set Environment Variables
-
-**Windows PowerShell:**
-```powershell
-$env:FLASK_ENV="production"
-$env:SECRET_KEY="your-64-character-hex-secret-key"
-$env:JWT_SECRET_KEY="your-64-character-hex-jwt-secret-key"
-$env:HOST="0.0.0.0"
-$env:PORT="5000"
-$env:WORKERS="4"
-```
-
-**Linux/Mac:**
-```bash
-export FLASK_ENV=production
-export SECRET_KEY="your-64-character-hex-secret-key"
-export JWT_SECRET_KEY="your-64-character-hex-jwt-secret-key"
-export HOST=0.0.0.0
-export PORT=5000
-export WORKERS=4
-```
-
-**Generate Secure Keys:**
-```python
-python -c "import secrets; print('SECRET_KEY=' + secrets.token_hex(32))"
-python -c "import secrets; print('JWT_SECRET_KEY=' + secrets.token_hex(32))"
-```
-
-### 3. Create Required Directories
+## Docker VPS quick start
 
 ```bash
-mkdir logs
-mkdir data
-mkdir uploads
-mkdir static/qr_codes
+docker build -t marksmart:latest .
+docker run -d --name marksmart --restart unless-stopped \
+  --env-file /etc/marksmart/marksmart.env \
+  -p 127.0.0.1:5000:5000 \
+  -v marksmart-data:/data \
+  marksmart:latest
 ```
 
-## Security Configuration
+Place Nginx/Caddy in front of the service for TLS. If there is exactly one trusted reverse proxy, set `PROXY_FIX_HOPS=1`; otherwise set the exact number of trusted hops. Never trust arbitrary forwarded headers from the public internet.
 
-### 1. Secure Secret Keys
-
-**NEVER commit secret keys to version control!**
-
-- Use environment variables for all secrets
-- Generate strong, random keys (64+ characters)
-- Rotate keys periodically
-- Use different keys for development and production
-
-### 2. File Permissions
-
-**Linux:**
-```bash
-chmod 600 .env  # If using .env file
-chmod 755 data uploads static/qr_codes logs
-```
-
-### 3. Firewall Configuration
-
-Only allow necessary ports:
-- **HTTPS**: 443
-- **HTTP**: 80 (redirect to HTTPS)
-- **SSH**: 22 (if remote access needed)
-
-## Production Server Setup
-
-### Option 1: Waitress (Windows/Cross-platform)
-
-```bash
-# Install Waitress
-pip install waitress
-
-# Start server
-waitress-serve --host=0.0.0.0 --port=5000 --threads=4 wsgi:app
-
-# Or use the startup script
-python start_production.py
-```
-
-### Option 2: Gunicorn (Linux/Unix)
-
-```bash
-# Install Gunicorn
-pip install gunicorn
-
-# Start server
-gunicorn -w 4 -b 0.0.0.0:5000 --timeout 120 wsgi:app
-
-# With more options
-gunicorn -w 4 -b 0.0.0.0:5000 \
-    --timeout 120 \
-    --access-logfile logs/access.log \
-    --error-logfile logs/error.log \
-    --log-level info \
-    wsgi:app
-```
-
-### Option 3: Using the Production Script
-
-```bash
-# Set environment variables first, then:
-python start_production.py
-```
-
-## HTTPS/SSL Configuration
-
-### 1. Obtain SSL Certificate
-
-**Using Let's Encrypt (Free):**
-```bash
-# Install Certbot
-sudo apt-get install certbot  # Ubuntu/Debian
-# or
-sudo yum install certbot  # CentOS/RHEL
-
-# Obtain certificate
-sudo certbot certonly --standalone -d yourdomain.com
-```
-
-### 2. Configure Flask for HTTPS
-
-The application automatically enables secure cookies when `FLASK_ENV=production` and `SESSION_COOKIE_SECURE=True`.
-
-## Reverse Proxy Setup
-
-### Nginx Configuration
-
-Create `/etc/nginx/sites-available/marksmart`:
+## Reverse proxy example (Nginx)
 
 ```nginx
+# Place this log format inside the Nginx http{} block. It intentionally omits
+# request URI, query strings and client IPs (QR tokens must not enter access logs).
+log_format marksmart_safe '$status $body_bytes_sent $request_time';
+
 server {
     listen 80;
-    server_name yourdomain.com;
-    return 301 https://$server_name$request_uri;
+    server_name attendance.example.com;
+    return 301 https://$host$request_uri;
 }
 
 server {
-    listen 443 ssl http2;
-    server_name yourdomain.com;
-
-    ssl_certificate /etc/letsencrypt/live/yourdomain.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/yourdomain.com/privkey.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_ciphers HIGH:!aNULL:!MD5;
-
-    # Security headers
-    add_header X-Frame-Options "DENY" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header X-XSS-Protection "1; mode=block" always;
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
-
-    # Logging
-    access_log /var/log/nginx/marksmart_access.log;
-    error_log /var/log/nginx/marksmart_error.log;
-
-    # Client max body size (for file uploads)
-    client_max_body_size 10M;
-
+    listen 443 ssl;
+    server_name attendance.example.com;
+    # Configure certificate paths and modern TLS policy here.
+    client_max_body_size 8m;
+    access_log /var/log/nginx/marksmart_access.log marksmart_safe;
     location / {
         proxy_pass http://127.0.0.1:5000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $server_name;
-        
-        # WebSocket support (if needed)
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        
-        # Timeouts
+        proxy_set_header X-Forwarded-Host $host;
         proxy_connect_timeout 60s;
-        proxy_send_timeout 60s;
-        proxy_read_timeout 60s;
-    }
-
-    # Static files
-    location /static {
-        alias /path/to/marksmart/static;
-        expires 30d;
-        add_header Cache-Control "public, immutable";
+        proxy_read_timeout 120s;
     }
 }
 ```
 
-Enable the site:
-```bash
-sudo ln -s /etc/nginx/sites-available/marksmart /etc/nginx/sites-enabled/
-sudo nginx -t
-sudo systemctl reload nginx
-```
+## Health and shutdown
 
-### Apache Configuration
+- `GET /healthz` performs a lightweight database connectivity probe; it does not run face recognition.
+- Gunicorn defaults to one worker and two threads; increase only after load testing and after using shared PostgreSQL, S3 and Redis.
+- The container uses graceful Gunicorn shutdown settings and writes logs to stdout/stderr.
 
-Create `/etc/apache2/sites-available/marksmart.conf`:
+## Database migration and backups
 
-```apache
-<VirtualHost *:80>
-    ServerName yourdomain.com
-    Redirect permanent / https://yourdomain.com/
-</VirtualHost>
+- Back up the SQLite database and media before migration.
+- Run `python migrate_sqlite_to_postgres.py --dry-run` first, then migrate into a fresh empty PostgreSQL database using the instructions in `DEPLOYMENT_PLATFORMS.md`.
+- `migrate_media_to_s3.py` copies local media into the configured private bucket; verify object counts and access before switching `STORAGE_BACKEND`.
+- `backup_database.py` creates unencrypted ZIP archives. Protect them with encrypted storage/KMS and test restore into a separate recovery target before cutover.
 
-<VirtualHost *:443>
-    ServerName yourdomain.com
-    
-    SSLEngine on
-    SSLCertificateFile /etc/letsencrypt/live/yourdomain.com/fullchain.pem
-    SSLCertificateKeyFile /etc/letsencrypt/live/yourdomain.com/privkey.pem
-    
-    ProxyPreserveHost On
-    ProxyPass / http://127.0.0.1:5000/
-    ProxyPassReverse / http://127.0.0.1:5000/
-    
-    # Security headers
-    Header always set X-Frame-Options "DENY"
-    Header always set X-Content-Type-Options "nosniff"
-    Header always set X-XSS-Protection "1; mode=block"
-    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
-</VirtualHost>
-```
+## Production blockers
 
-Enable modules and site:
-```bash
-sudo a2enmod ssl proxy proxy_http headers
-sudo a2ensite marksmart
-sudo systemctl restart apache2
-```
-
-## Monitoring and Logging
-
-### 1. Application Logs
-
-Logs are automatically written to `logs/app.log` with rotation:
-- Max file size: 10 MB
-- Backup count: 5 files
-- Log level: INFO (production) or DEBUG (development)
-
-### 2. System Service (Linux)
-
-Create `/etc/systemd/system/marksmart.service`:
-
-```ini
-[Unit]
-Description=MarkSmart Attendance Management System
-After=network.target
-
-[Service]
-Type=simple
-User=www-data
-WorkingDirectory=/path/to/marksmart
-Environment="FLASK_ENV=production"
-Environment="SECRET_KEY=your-secret-key"
-Environment="JWT_SECRET_KEY=your-jwt-secret-key"
-ExecStart=/path/to/venv/bin/gunicorn -w 4 -b 127.0.0.1:5000 wsgi:app
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable and start:
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable marksmart
-sudo systemctl start marksmart
-sudo systemctl status marksmart
-```
-
-## Backup and Maintenance
-
-### 1. Regular Backups
-
-**Backup Script (`backup.sh`):**
-```bash
-#!/bin/bash
-BACKUP_DIR="/backups/marksmart"
-DATE=$(date +%Y%m%d_%H%M%S)
-mkdir -p $BACKUP_DIR
-
-# Backup data files
-tar -czf $BACKUP_DIR/data_$DATE.tar.gz data/
-
-# Backup uploads
-tar -czf $BACKUP_DIR/uploads_$DATE.tar.gz uploads/
-
-# Keep only last 30 days
-find $BACKUP_DIR -name "*.tar.gz" -mtime +30 -delete
-```
-
-**Schedule with Cron:**
-```bash
-# Daily backup at 2 AM
-0 2 * * * /path/to/backup.sh
-```
-
-### 2. Database Maintenance
-
-- Regularly clean old QR codes from `static/qr_codes/`
-- Archive old attendance records if needed
-- Monitor Excel file sizes
-
-### 3. Security Updates
-
-- Keep Python packages updated: `pip install --upgrade -r requirements.txt`
-- Monitor security advisories
-- Update system packages regularly
-
-## Performance Optimization
-
-### 1. Worker Configuration
-
-Adjust workers based on server resources:
-- **CPU cores**: Use 2-4x CPU cores
-- **Memory**: ~100-200 MB per worker
-- **Example**: 4-core server → 4-8 workers
-
-### 2. Caching
-
-Consider adding Redis for session storage in high-traffic scenarios.
-
-### 3. Static Files
-
-Serve static files directly from Nginx/Apache for better performance.
-
-## Troubleshooting
-
-### Common Issues
-
-1. **Port already in use**: Change PORT environment variable
-2. **Permission denied**: Check file permissions and user ownership
-3. **SSL errors**: Verify certificate paths and permissions
-4. **Import errors**: Ensure virtual environment is activated
-
-### Debug Mode
-
-**NEVER enable debug mode in production!**
-
-If you need to debug:
-1. Check logs: `tail -f logs/app.log`
-2. Check server logs: `journalctl -u marksmart -f`
-3. Check Nginx/Apache error logs
-
-## Support
-
-For issues or questions:
-1. Check application logs
-2. Review server logs
-3. Verify environment variables
-4. Test with development server first
-
----
-
-**Security Reminders:**
-- ✅ Always use HTTPS in production
-- ✅ Never commit secrets to version control
-- ✅ Keep dependencies updated
-- ✅ Use strong, unique secret keys
-- ✅ Regularly backup data
-- ✅ Monitor logs for suspicious activity
+- Browser-provided liveness fields are forgeable; server-verified anti-spoofing is still required.
+- Real provider integrations and live deployment tests have not been completed.
+- `data/admins.xlsx` and `data/students.xlsx` remain tracked in this public repository. Do not delete these records; make the repository private and complete a verified backup/migration before removing them from Git history.
 

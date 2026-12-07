@@ -1,5 +1,5 @@
 """
-Migration script to migrate data from Excel files to SQLite database
+Migration script to migrate data from Excel files to the configured database
 Run this once to migrate existing data
 """
 import os
@@ -38,7 +38,7 @@ def migrate_students():
         # Check if already exists
         existing = StudentModel.get_by_enroll(enroll_no)
         if existing:
-            print(f"Student {enroll_no} already exists, skipping...")
+            print("Existing student record skipped.")
             continue
         
         # Decode embedding from Excel format
@@ -57,7 +57,7 @@ def migrate_students():
         if success:
             count += 1
         else:
-            print(f"Error migrating student {enroll_no}: {message}")
+            print("Student row migration failed.")
     
     return count
 
@@ -75,7 +75,7 @@ def migrate_attendance():
         if not enroll_no:
             continue
         
-        success = AttendanceModel.add(
+        success, result_message = AttendanceModel.add(
             enroll_no=enroll_no,
             name=str(row.get('name', '')),
             date=str(row.get('date', '')),
@@ -88,7 +88,7 @@ def migrate_attendance():
         if success:
             count += 1
         else:
-            print(f"Error migrating attendance record for {enroll_no}")
+            print("Attendance row migration failed.")
     
     return count
 
@@ -112,7 +112,7 @@ def migrate_users():
         # Check if already exists
         existing = UserModel.get_by_email(email)
         if existing:
-            print(f"User {email} already exists, skipping...")
+            print("Existing user record skipped.")
             continue
         
         success, message = UserModel.add(email, username, password_hash)
@@ -120,7 +120,7 @@ def migrate_users():
         if success:
             count += 1
         else:
-            print(f"Error migrating user {email}: {message}")
+            print("User row migration failed.")
     
     return count
 
@@ -140,19 +140,19 @@ def migrate_feedback():
         if not name or not message:
             continue
         
-        success = FeedbackModel.add(name, message)
+        success, result_message = FeedbackModel.add(name, message)
         
         if success:
             count += 1
         else:
-            print(f"Error migrating feedback from {name}")
+            print("Feedback row migration failed.")
     
     return count
 
 def main():
     """Main migration function"""
     print("=" * 60)
-    print("MarkSmart - Excel to SQLite Migration")
+    print("MarkSmart - Excel to Database Migration")
     print("=" * 60)
     print()
     
@@ -163,7 +163,7 @@ def main():
     print()
     
     # Migrate data
-    print("Migrating data from Excel files to SQLite database...")
+    print("Migrating data from Excel files to the configured database...")
     print()
     
     students_count = migrate_students()
@@ -184,7 +184,7 @@ def main():
     print("=" * 60)
     print()
     print("Note: Excel files are kept as backup. You can delete them after verifying the migration.")
-    print("Database file: data/marksmart.db")
+    print("Database backend: configured DATABASE_URL or local SQLite")
 
 if __name__ == '__main__':
     main()
