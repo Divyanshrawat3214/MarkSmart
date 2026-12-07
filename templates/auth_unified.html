@@ -240,6 +240,10 @@
                 showError('Password must be 8–16 characters and include uppercase, lowercase, digit, and special character.');
                 return;
             }
+            if (role === 'admin' && mode === 'register' && password.length < 12) {
+                showError('Administrator passwords must be at least 12 characters.');
+                return;
+            }
 
             if (mode === 'register') {
                 const confirmPassword = document.getElementById('confirm_password').value || '';
