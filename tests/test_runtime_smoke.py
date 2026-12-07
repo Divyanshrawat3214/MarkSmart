@@ -56,6 +56,69 @@ class RuntimeSmokeTests(unittest.TestCase):
             with get_db() as conn:
                 conn.cursor().execute('DELETE FROM students WHERE enroll_no = ?', (enroll,))
 
+    def test_legacy_attendance_imports_can_preserve_same_day_rows(self):
+        from models import AttendanceModel
+        from database import get_db
+        enroll = 'ci-import-' + uuid.uuid4().hex
+        date = '2099-01-02'
+        try:
+            self.assertTrue(AttendanceModel.add(enroll, 'CI Import', date, '09:00:00')[0])
+            self.assertTrue(AttendanceModel.add(enroll, 'CI Import', date, '10:00:00')[0])
+            with get_db() as conn:
+                count = conn.cursor().execute('SELECT COUNT(*) AS n FROM attendance WHERE enroll_no = ? AND date = ?', (enroll, date)).fetchone()['n']
+            self.assertEqual(count, 2)
+        finally:
+            with get_db() as conn:
+                conn.cursor().execute('DELETE FROM attendance WHERE enroll_no = ? AND date = ?', (enroll, date))
+
+    def test_invalid_upload_bytes_are_rejected(self):
+        from app import validate_image_file
+        with tempfile.TemporaryDirectory(prefix='marksmart-invalid-image-') as directory:
+            path = os.path.join(directory, 'invalid.jpg')
+            with open(path, 'wb') as handle:
+                handle.write(b'not-an-image')
+            self.assertFalse(validate_image_file(path))
+
+    def test_local_storage_writes_are_atomic(self):
+        import config
+        from storage import LocalStorage
+        from PIL import Image
+        with tempfile.TemporaryDirectory(prefix='marksmart-storage-') as directory:
+            old_uploads, old_qr = config.UPLOADS_DIR, config.QR_DIR
+            try:
+                config.UPLOADS_DIR = os.path.join(directory, 'uploads')
+                config.QR_DIR = os.path.join(directory, 'qr')
+                storage = LocalStorage()
+                source = os.path.join(directory, 'source.jpg')
+                with open(source, 'wb') as handle:
+                    handle.write(b'test-photo-bytes')
+                storage.save_upload_path(source, 'student-ci.jpg')
+                with open(storage.upload_path('student-ci.jpg'), 'rb') as handle:
+                    self.assertEqual(handle.read(), b'test-photo-bytes')
+                storage.save_qr_image(Image.new('RGB', (8, 8), 'white'), 'ci.png')
+                self.assertTrue(os.path.isfile(storage.qr_path('ci.png')))
+                self.assertFalse(any(name.startswith('.marksmart-') for name in os.listdir(config.UPLOADS_DIR)))
+                self.assertFalse(any(name.startswith('.marksmart-') for name in os.listdir(config.QR_DIR)))
+            finally:
+                config.UPLOADS_DIR, config.QR_DIR = old_uploads, old_qr
+
+    def test_gemini_summary_defaults_to_local_and_keeps_student_identifiers_local(self):
+        import config
+        from chatbot_utils import generate_gemini_summary
+        old_key = config.GEMINI_API_KEY
+        old_opt_in = config.GEMINI_ALLOW_ATTENDANCE_DATA
+        try:
+            config.GEMINI_API_KEY = 'not-used-in-this-test'
+            config.GEMINI_ALLOW_ATTENDANCE_DATA = False
+            stats = {'student': {'name': 'Private Student', 'enroll_no': 'PRIVATE-123'}, 'total_days_present': 8, 'total_days_absent': 2, 'total_days_in_period': 10, 'attendance_percentage': 80.0, 'monthly_breakdown': {}}
+            summary = generate_gemini_summary(stats)
+            self.assertIn('Private Student', summary)
+            self.assertIn('PRIVATE-123', summary)
+            self.assertIn('80.00%', summary)
+        finally:
+            config.GEMINI_API_KEY = old_key
+            config.GEMINI_ALLOW_ATTENDANCE_DATA = old_opt_in
+
     def test_private_photo_route_requires_authentication(self):
         response = self.client.get('/uploads/not-a-real-student-photo.jpg')
         self.assertIn(response.status_code, (302, 401))
