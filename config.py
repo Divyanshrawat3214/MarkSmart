@@ -46,6 +46,7 @@ PREFERRED_URL_SCHEME = "https" if IS_PRODUCTION else "http"
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "5000"))
 WORKERS = max(1, int(os.environ.get("WEB_CONCURRENCY", os.environ.get("WORKERS", "1"))))
+INSTANCE_COUNT = max(1, int(os.environ.get("INSTANCE_COUNT", "1"))))
 PROXY_FIX_HOPS = max(0, int(os.environ.get("PROXY_FIX_HOPS", "1" if IS_PRODUCTION else "0")))
 
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
@@ -106,5 +107,13 @@ if IS_PRODUCTION:
         or (_public_port is not None and not 1 <= _public_port <= 65535)
     ):
         raise RuntimeError("PUBLIC_BASE_URL must be a valid canonical HTTPS origin without path, credentials, query or fragment")
-    if RATELIMIT_STORAGE_URI.startswith("memory://") and not ALLOW_IN_MEMORY_RATE_LIMITS:
-        raise RuntimeError("Configure Redis via RATELIMIT_STORAGE_URI in production, or explicitly allow memory storage only for a single-instance deployment")
+    if RATELIMIT_STORAGE_URI.startswith("memory://"):
+        if not ALLOW_IN_MEMORY_RATE_LIMITS:
+            raise RuntimeError("Configure Redis via RATELIMIT_STORAGE_URI in production, or explicitly allow memory storage only for a single-instance deployment")
+        if WORKERS != 1 or INSTANCE_COUNT != 1:
+            raise RuntimeError("In-memory rate limiting is allowed only with one worker and one application instance")
+    if INSTANCE_COUNT > 1:
+        if not DATABASE_URL.startswith(("postgres://", "postgresql://")):
+            raise RuntimeError("Multiple instances require PostgreSQL via DATABASE_URL")
+        if STORAGE_BACKEND != "s3":
+            raise RuntimeError("Multiple instances require shared S3-compatible media storage via STORAGE_BACKEND=s3")
