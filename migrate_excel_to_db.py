@@ -75,7 +75,7 @@ def migrate_attendance():
         if not enroll_no:
             continue
         
-        success = AttendanceModel.add(
+        success, result_message = AttendanceModel.add(
             enroll_no=enroll_no,
             name=str(row.get('name', '')),
             date=str(row.get('date', '')),
@@ -140,12 +140,12 @@ def migrate_feedback():
         if not name or not message:
             continue
         
-        success = FeedbackModel.add(name, message)
+        success, result_message = FeedbackModel.add(name, message)
         
         if success:
             count += 1
         else:
-            print(f"Error migrating feedback from {name}: {message}")
+            print(f"Error migrating feedback from {name}: {result_message}")
     
     return count
 
