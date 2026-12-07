@@ -60,4 +60,5 @@ if LOG_FILE:
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 ADMIN_USERNAMES = [u.strip().lower() for u in os.environ.get("ADMIN_USERNAMES", "").split(",") if u.strip()]
 ADMIN_DEPARTMENT_CODE = os.environ.get("ADMIN_DEPARTMENT_CODE", "").strip()
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
