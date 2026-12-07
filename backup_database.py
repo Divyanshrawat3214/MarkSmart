@@ -65,25 +65,27 @@ def backup_database():
     temp_fd, temp_archive = tempfile.mkstemp(prefix=".marksmart-backup-", suffix=".tmp", dir=backup_dir)
     os.close(temp_fd)
 
-    with tempfile.TemporaryDirectory(prefix="marksmart-backup-") as work_dir:
-        database_name = "marksmart.dump" if is_postgres() else "marksmart.db"
-        database_path = os.path.join(work_dir, database_name)
-        if is_postgres():
-            _backup_postgres(database_path)
-        else:
-            _backup_sqlite(database_path)
+    try:
+        with tempfile.TemporaryDirectory(prefix="marksmart-backup-") as work_dir:
+            database_name = "marksmart.dump" if is_postgres() else "marksmart.db"
+            database_path = os.path.join(work_dir, database_name)
+            if is_postgres():
+                _backup_postgres(database_path)
+            else:
+                _backup_sqlite(database_path)
 
-        media_dir = os.path.join(work_dir, "media")
-        get_storage().backup_media(media_dir)
-        with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.write(database_path, database_name)
-            for root, _, files in os.walk(media_dir):
-                for filename in files:
-                    path = os.path.join(root, filename)
-                    archive.write(path, os.path.relpath(path, media_dir))
-        if os.name == "posix":
-            os.chmod(temp_archive, 0o600)
-        os.replace(temp_archive, archive_path)
+            media_dir = os.path.join(work_dir, "media")
+            get_storage().backup_media(media_dir)
+            with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED) as archive:
+                archive.write(database_path, database_name)
+                for root, _, files in os.walk(media_dir):
+                    for filename in files:
+                        path = os.path.join(root, filename)
+                        archive.write(path, os.path.relpath(path, media_dir))
+            if os.name == "posix":
+                os.chmod(temp_archive, 0o600)
+            os.replace(temp_archive, archive_path)
+
     finally:
         if os.path.exists(temp_archive):
             os.remove(temp_archive)
