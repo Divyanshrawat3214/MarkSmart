@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 
-from security import safe_archive_member, safe_redirect_target
+from security import safe_archive_member, safe_redirect_target, build_public_url
 
 
 class SecurityHelperTests(unittest.TestCase):
@@ -28,6 +28,14 @@ class SecurityHelperTests(unittest.TestCase):
         info = zipfile.ZipInfo("link.jpg")
         info.external_attr = (stat.S_IFLNK | 0o777) << 16
         self.assertFalse(safe_archive_member(info))
+
+    def test_email_links_require_configured_https_origin(self):
+        self.assertEqual(
+            build_public_url("https://attendance.example.com", "/student/register?token=abc"),
+            "https://attendance.example.com/student/register?token=abc",
+        )
+        self.assertIsNone(build_public_url("http://attendance.example.com", "/reset"))
+        self.assertIsNone(build_public_url("https://user:pass@attendance.example.com", "/reset"))
 
 
 class DatabaseAdapterTests(unittest.TestCase):
