@@ -16,7 +16,7 @@ filelock==4.3.3
 WTForms==3.1.1
 Pillow==13.0.0
 gunicorn==23.0.0
-google-generativeai==0.8.6
+google-genai==3.7.0
 psycopg2-binary==2.9.13
 redis==5.2.1
 boto3==1.44.20
