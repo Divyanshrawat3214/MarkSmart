@@ -62,8 +62,8 @@ jobs:
         run: |
           docker run -d --name marksmart-smoke -p 5000:5000 \
             -e APP_ENV=production \
-            -e SECRET_KEY=ci-only-session-secret \
-            -e JWT_SECRET_KEY=ci-only-jwt-secret \
+            -e SECRET_KEY=ci-only-session-secret-0123456789abcdef \
+            -e JWT_SECRET_KEY=ci-only-jwt-secret-fedcba9876543210 \
             -e ADMIN_USERNAMES=ciadmin \
             -e PUBLIC_BASE_URL=https://marksmart.example.invalid \
             -e RATELIMIT_STORAGE_URI=memory:// \
