@@ -1,4 +1,5 @@
-app = "marksmart"
+# Replace this with a globally unique Fly app name before deploying.
+app = "marksmart-your-unique-name"
 primary_region = "sin"
 
 [build]
