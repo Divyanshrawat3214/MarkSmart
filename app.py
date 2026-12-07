@@ -329,7 +329,8 @@ def verify_attendance():
         return jsonify({'status': 'error', 'message': 'Invalid or expired token'}), 400
     
     liveness_passed = request.form.get('liveness_passed', 'false').lower() == 'true'
-    liveness_score = request.form.get('liveness_score', '0')
+    # Client-provided liveness scores are untrusted; do not persist them as verified scores.
+    liveness_score = None
     
     if not liveness_passed: 
         return jsonify({'status': 'error', 'message': 'Liveness check failed'}), 400
