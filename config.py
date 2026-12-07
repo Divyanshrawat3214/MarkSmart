@@ -70,7 +70,7 @@ S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "").strip() or None
 S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "").strip() or None
 BACKUP_DIR = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(DATA_DIR, "backups")))
 TRUSTED_ORIGINS = [v.strip().lower() for v in os.environ.get("TRUSTED_ORIGINS", "").split(",") if v.strip()]
-RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://").strip()
+RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "").strip() or "memory://"
 ALLOW_IN_MEMORY_RATE_LIMITS = os.environ.get("ALLOW_IN_MEMORY_RATE_LIMITS", "false").lower() == "true"
 
 PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
