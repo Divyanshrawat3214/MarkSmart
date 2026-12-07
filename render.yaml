@@ -2,7 +2,7 @@ services:
   - type: web
     name: marksmart
     runtime: docker
-    plan: starter
+    plan: standard
     healthCheckPath: /healthz
     disk:
       name: marksmart-data
