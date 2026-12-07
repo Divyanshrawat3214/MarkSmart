@@ -570,6 +570,7 @@ def edit_student(enroll_no):
         name = request.form.get('name', '').strip()
         class_name = request.form.get('class', '').strip()
         metadata = request.form.get('metadata', '').strip()
+        email = request.form.get('email', '').strip().lower()
         
         face_embedding = None
         photo_filename = None
@@ -703,6 +704,8 @@ def bulk_upload_students():
                 class_name = str(row.get('class', '')).strip()
                 photo_filename = str(row.get('photo_filename', '')).strip()
                 metadata = str(row.get('metadata', '')).strip()
+                email_value = str(row.get('email', '')).strip().lower()
+                email = email_value if email_value and email_value not in ('nan', 'none') else None
                 if not enroll_no or not name:
                     errors.append('A row is missing enrollment number or name')
                     error_count += 1
@@ -737,7 +740,7 @@ def bulk_upload_students():
                         os.remove(final_path)
                     success, message = StudentModel.add(
                         enroll_no=enroll_no, name=name, class_name=class_name,
-                        photo_filename=final_filename, face_embedding=face_embedding, metadata=metadata
+                        photo_filename=final_filename, face_embedding=face_embedding, email=email, metadata=metadata
                     )
                     if success:
                         success_count += 1
@@ -926,7 +929,7 @@ def student_register():
                 payload = serializer.loads(token, max_age=900)
                 student = StudentModel.get_by_enroll(payload.get("enroll_no", ""))
                 if (not student or student.get("password_hash")
-                    or student.get("email", "").lower() != payload.get("email")
+                    or (student.get("email") or "").lower() != payload.get("email")
                     or student.get("name", "").casefold() != payload.get("name", "").casefold()):
                     raise BadSignature("Student activation no longer valid")
                 return render_template("student_register.html", show_password_form=True, registration_token=token)
