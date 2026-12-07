@@ -1,0 +1,57 @@
+name: MarkSmart CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [deployment/portable-runtime]
+
+jobs:
+  syntax-and-sqlite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python sources
+        run: python -m compileall -q .
+      - name: Install minimal test dependencies
+        run: pip install numpy==1.26.4 psycopg2-binary==2.9.10
+      - name: Run unit tests with SQLite
+        run: python -m unittest discover -s tests -v
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: marksmart
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: marksmart_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U marksmart -d marksmart_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://marksmart:ci-password@localhost:5432/marksmart_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install database test dependencies
+        run: pip install numpy==1.26.4 psycopg2-binary==2.9.10
+      - name: Run PostgreSQL adapter tests
+        run: python -m unittest discover -s tests -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production Docker image
+        run: docker build --pull -t marksmart:ci .
