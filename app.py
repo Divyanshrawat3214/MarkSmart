@@ -544,6 +544,11 @@ def add_student():
                 os.remove(photo_path)
             return jsonify({'status': 'error', 'message': 'Could not detect face in photo'}), 400
         
+        storage = get_storage()
+        if storage.is_remote:
+            storage.save_upload_path(photo_path, filename)
+            os.remove(photo_path)
+
         success, message = StudentModel.add(
             enroll_no=enroll_no,
             name=name,
@@ -557,11 +562,20 @@ def add_student():
         if success:
             return jsonify({'status': 'success', 'message': message})
         else:
-            if os.path.exists(photo_path):
+            if storage.is_remote:
+                storage.delete_upload(filename)
+            elif os.path.exists(photo_path):
                 os.remove(photo_path)
             return jsonify({'status': 'error', 'message': message}), 400
     except Exception as e:
-        app.logger.error(f"Error adding student: {str(e)}")
+        if 'filename' in locals():
+            try:
+                get_storage().delete_upload(filename)
+            except Exception:
+                pass
+        if 'photo_path' in locals() and os.path.isfile(photo_path):
+            os.remove(photo_path)
+        app.logger.error("Error adding student: %s", type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to add student'}), 500
 
 @main_bp.route('/api/students/edit/<enroll_no>', methods=['POST'])
@@ -594,6 +608,11 @@ def edit_student(enroll_no):
                 return jsonify({'status': 'error', 'message': 'Uploaded file is not a valid supported image'}), 400
             photo_filename = filename
             face_embedding = compute_face_embedding(photo_path)
+            if face_embedding is not None:
+                storage = get_storage()
+                if storage.is_remote:
+                    storage.save_upload_path(photo_path, filename)
+                    os.remove(photo_path)
             
             if face_embedding is None:
                 if os.path.exists(photo_path):
@@ -616,9 +635,23 @@ def edit_student(enroll_no):
                     cursor.execute('UPDATE students SET email = ? WHERE enroll_no = ?', (email or None, enroll_no))
             return jsonify({'status': 'success', 'message': message})
         else:
+            if photo_filename:
+                if get_storage().is_remote:
+                    get_storage().delete_upload(photo_filename)
+                else:
+                    failed_path = os.path.join(config.UPLOADS_DIR, photo_filename)
+                    if os.path.isfile(failed_path):
+                        os.remove(failed_path)
             return jsonify({'status': 'error', 'message': message}), 400
     except Exception as e:
-        app.logger.error(f"Error editing student: {str(e)}")
+        if photo_filename:
+            try:
+                get_storage().delete_upload(photo_filename)
+            except Exception:
+                pass
+        if 'photo_path' in locals() and os.path.isfile(photo_path):
+            os.remove(photo_path)
+        app.logger.error("Error editing student: %s", type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Failed to edit student'}), 500
 
 @main_bp.route('/api/students/delete/<enroll_no>', methods=['POST'])
