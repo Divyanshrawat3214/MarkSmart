@@ -50,37 +50,24 @@ class StudentModel:
     
     @staticmethod
     def get_all() -> List[Dict[str, Any]]:
-        """
-        Get all students from database
-        
-        Returns:
-            List of student dictionaries
-        """
+        """Return non-secret student profile fields for administrative listing."""
         try:
             with get_db() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT enroll_no, name, class, photo_filename, face_embedding, 
-                           password_hash, email, metadata 
-                    FROM students
-                ''')
+                cursor.execute('SELECT enroll_no, name, class, photo_filename, email, metadata FROM students')
                 rows = [dict(row) for row in cursor.fetchall()]
-                
                 return [{
                     'enroll_no': row['enroll_no'],
                     'name': row['name'],
-                    'class': row. get('class') or '',
-                    'photo_filename':  row.get('photo_filename') or '',
-                    'face_embedding': row.get('face_embedding'),
-                    'password_hash':  row.get('password_hash'),
-                    'email': row. get('email'),
+                    'class': row.get('class') or '',
+                    'photo_filename': row.get('photo_filename') or '',
+                    'email': row.get('email'),
                     'metadata': row.get('metadata') or ''
                 } for row in rows]
-                
-        except Exception as e:
-            logger.error("%s: %s", "Error fetching all students", type(e).__name__)
+        except Exception as exc:
+            logger.error('Unable to fetch student profiles: %s', type(exc).__name__)
             return []
-    
+
     @staticmethod
     def get_by_enroll(enroll_no: str) -> Optional[Dict[str, Any]]:
         """
