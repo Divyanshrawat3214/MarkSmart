@@ -113,6 +113,43 @@ class RuntimeSmokeTests(unittest.TestCase):
             finally:
                 config.UPLOADS_DIR, config.QR_DIR = old_uploads, old_qr
 
+    def test_backup_is_atomic_private_and_contains_database_and_media(self):
+        import config
+        from database import init_database
+        from backup_database import backup_database
+        import zipfile
+        with tempfile.TemporaryDirectory(prefix='marksmart-backup-test-') as directory:
+            old_data, old_uploads, old_qr = config.DATA_DIR, config.UPLOADS_DIR, config.QR_DIR
+            old_backup = os.environ.get('BACKUP_DIR')
+            try:
+                config.DATA_DIR = os.path.join(directory, 'data')
+                config.UPLOADS_DIR = os.path.join(directory, 'uploads')
+                config.QR_DIR = os.path.join(directory, 'qr')
+                backup_dir = os.path.join(directory, 'backups')
+                os.environ['BACKUP_DIR'] = backup_dir
+                os.makedirs(config.UPLOADS_DIR, exist_ok=True)
+                os.makedirs(config.QR_DIR, exist_ok=True)
+                with open(os.path.join(config.UPLOADS_DIR, 'photo.bin'), 'wb') as handle:
+                    handle.write(b'private-media')
+                with open(os.path.join(config.QR_DIR, 'qr.png'), 'wb') as handle:
+                    handle.write(b'qr-media')
+                init_database()
+                archive_path = backup_database()
+                self.assertTrue(os.path.isfile(archive_path))
+                if os.name == 'posix':
+                    self.assertEqual(os.stat(archive_path).st_mode & 0o777, 0o600)
+                with zipfile.ZipFile(archive_path) as archive:
+                    self.assertIsNone(archive.testzip())
+                    self.assertIn('marksmart.db', archive.namelist())
+                    self.assertIn('photo.bin', archive.namelist())
+                    self.assertIn('qr.png', archive.namelist())
+                self.assertFalse(any(name.endswith('.tmp') for name in os.listdir(backup_dir)))
+            finally:
+                config.DATA_DIR, config.UPLOADS_DIR, config.QR_DIR = old_data, old_uploads, old_qr
+                if old_backup is None:
+                    os.environ.pop('BACKUP_DIR', None)
+                else:
+                    os.environ['BACKUP_DIR'] = old_backup
     def test_gemini_summary_defaults_to_local_and_keeps_student_identifiers_local(self):
         import config
         from chatbot_utils import generate_gemini_summary
