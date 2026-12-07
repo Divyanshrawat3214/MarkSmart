@@ -2,7 +2,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, current_app
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required as flask_login_required, current_user
 from werkzeug.security import check_password_hash
-from security import safe_redirect_target
+from security import safe_redirect_target, build_public_url
 import bcrypt
 import smtplib
 from email.message import EmailMessage
@@ -262,11 +262,15 @@ def forgot_password():
         # Do not reveal whether an account exists.
         generic_message = "If the account exists and email delivery is configured, a reset link will be sent."
         user = UserModel.get_by_email(email) if email else None
-        mail_ready = bool(config.SMTP_HOST and config.SMTP_FROM)
+        mail_ready = bool(config.SMTP_HOST and config.SMTP_FROM and config.PUBLIC_BASE_URL)
         if user and mail_ready:
             reset_token = serializer.dumps({'email': email, 'password_hash': user.get('password_hash')})
-            reset_url = url_for("auth.forgot_password", token=reset_token, _external=True,
-                                **({"_scheme": "https"} if config.IS_PRODUCTION else {}))
+            reset_path = url_for("auth.forgot_password", token=reset_token)
+            reset_url = build_public_url(config.PUBLIC_BASE_URL, reset_path)
+            if not reset_url:
+                current_app.logger.error("Password reset public URL is not configured safely")
+                flash(generic_message, "info")
+                return redirect(url_for("auth.forgot_password"))
             message = EmailMessage()
             message["Subject"] = "MarkSmart password reset"
             message["From"] = config.SMTP_FROM
