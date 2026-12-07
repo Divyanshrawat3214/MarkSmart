@@ -12,6 +12,8 @@ This file records changes made on `deployment/portable-runtime`. It is not a cer
 - Student photo downloads are limited to allowlisted administrators or the student who owns the exact photo filename.
 - Student-list results omit face embeddings and password hashes.
 - Canonical HTTPS redirects, production QR links and attendance Origin checks do not trust the incoming Host header.
+- New QR bearer tokens use URL fragments and are excluded from HTTP access logs; Gunicorn and documented Nginx access logs omit request URLs.
+- The scanner page uses the existing face-api.js flow, removes the one-frame movement bypass, requires movement samples plus blink/head-turn checks, and no longer submits a fabricated perfect liveness score.
 
 ### Uploads and storage
 - ZIP member validation rejects traversal, absolute paths, symlinks and special files.
@@ -40,7 +42,7 @@ This file records changes made on `deployment/portable-runtime`. It is not a cer
 
 ## Remaining critical blockers
 
-1. **Server-side liveness is not implemented.** The browser sends `liveness_passed` and `liveness_score`; a crafted client can forge them. Face matching is server-side, but anti-spoofing is not. Do not claim secure biometric liveness until server-verified challenge/response frames are added and tested.
+1. **Server-side liveness is not implemented.** The browser still sends `liveness_passed`; a crafted client can forge this boolean. Client-supplied `liveness_score` is ignored by the server. Face matching is server-side, but anti-spoofing is not. Do not claim secure biometric liveness until server-verified challenge/response frames are added and tested.
 2. **CI has not yet completed.** The latest GitHub Actions runs were queued when this report was updated. No completed Docker build, full dependency installation, PostgreSQL test result or runtime smoke result is claimed until logs show success.
 3. **Live S3/Redis provider integration and platform deployments have not been run.** Provider credentials, IAM policies, TLS, bucket privacy, region and volume behavior must be verified in the selected accounts.
 4. **Backups are unencrypted ZIP files.** Store only on encrypted storage or encrypt with a managed KMS before off-site transfer; test restore to a separate target.
