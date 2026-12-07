@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: marksmart
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: UPLOADS_DIR
+        value: /var/data/uploads
+      - key: QR_DIR
+        value: /var/data/qr_codes
+      - key: FACES_DIR
+        value: /var/data/faces
+      - key: WEB_CONCURRENCY
+        value: '1'
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SECRET_KEY
+        generateValue: true
