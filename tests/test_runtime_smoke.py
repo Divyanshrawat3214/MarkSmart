@@ -125,6 +125,35 @@ class RuntimeSmokeTests(unittest.TestCase):
             config.GEMINI_API_KEY = old_key
             config.GEMINI_ALLOW_ATTENDANCE_DATA = old_opt_in
 
+    def test_student_can_only_read_own_photo(self):
+        import config
+        from database import get_db
+        with tempfile.TemporaryDirectory(prefix='marksmart-photo-access-') as directory:
+            old_uploads = config.UPLOADS_DIR
+            enroll = 'ci-photo-' + uuid.uuid4().hex
+            try:
+                config.UPLOADS_DIR = directory
+                owned = 'owned-' + uuid.uuid4().hex + '.jpg'
+                other = 'other-' + uuid.uuid4().hex + '.jpg'
+                for filename in (owned, other):
+                    with open(os.path.join(directory, filename), 'wb') as handle:
+                        handle.write(b'private-test-file')
+                with get_db() as conn:
+                    conn.cursor().execute(
+                        'INSERT INTO students (enroll_no, name, class, photo_filename, face_embedding, password_hash, email, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                        (enroll, 'CI Photo Owner', 'CI', owned, None, None, None, ''),
+                    )
+                with self.client.session_transaction() as session:
+                    session['_user_id'] = 'student:' + enroll
+                    session['_fresh'] = True
+                own_response = self.client.get('/uploads/' + owned)
+                other_response = self.client.get('/uploads/' + other)
+                self.assertEqual(own_response.status_code, 200)
+                self.assertEqual(other_response.status_code, 404)
+            finally:
+                with get_db() as conn:
+                    conn.cursor().execute('DELETE FROM students WHERE enroll_no = ?', (enroll,))
+                config.UPLOADS_DIR = old_uploads
     def test_private_photo_route_requires_authentication(self):
         response = self.client.get('/uploads/not-a-real-student-photo.jpg')
         self.assertIn(response.status_code, (302, 401))
