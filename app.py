@@ -145,7 +145,7 @@ def set_security_headers(response):
 @app.before_request
 def force_https():
     """Redirect to the configured canonical HTTPS origin without trusting Host."""
-    if not config.IS_PRODUCTION or request.is_secure:
+    if request.endpoint == 'healthz' or not config.IS_PRODUCTION or request.is_secure:
         return None
     if request.host.split(":", 1)[0].lower() in ("localhost", "127.0.0.1"):
         return None
