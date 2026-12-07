@@ -1,63 +1,24 @@
-# Cleanup Summary
+# MarkSmart — Cleanup and Repository Hygiene
 
-## Files Removed
+## Changes on `deployment/portable-runtime`
 
-### Test/Development Files
-- ✅ `test_server.py` - Testing script (not needed for production)
-- ✅ `start_server.py` - Old development server script (replaced by app.py)
-- ✅ `add_test_student.py` - Test student script (not needed for production)
+- Added `.dockerignore` and retained `.gitignore` rules for runtime data, secrets, generated QR images, uploads, caches and logs.
+- Removed eight expired generated QR PNG artifacts from this development branch; they remain in `main` and earlier Git history until an authorized merge/history cleanup.
+- Added environment-driven storage/configuration and deployment documentation.
+- Added Docker, Render and Fly.io deployment configuration.
+- Added test and CI workflows.
 
-### Redundant Documentation
-- ✅ `START_SERVER.md` - Redundant (info in other docs)
-- ✅ `RUN_PRODUCTION.md` - Redundant (merged into PRODUCTION_QUICKSTART.md)
-- ✅ `TESTING_GUIDE.md` - Testing documentation (not needed for production)
+## Data deliberately preserved
 
-### Cache Files
-- ✅ `__pycache__/` directories
-- ✅ `*.pyc` files
+- `data/admins.xlsx` and `data/students.xlsx` remain tracked and were not opened, modified or deleted because they may contain real records.
+- No student rows, face embeddings, database records or uploaded student photographs were deleted.
+- `.gitignore` and `.dockerignore` do not remove files that are already tracked by Git.
 
-## Code Cleanup
+## Repository privacy warning
 
-### Removed Unused Imports
-- ✅ Removed `import json` from `app.py` (not used)
+The repository is currently public and contains the tracked Excel files listed above. They may contain personal information or credentials. The owner should make the repository private immediately and arrange a verified backup/migration before removing these files from Git tracking/history. Do not publish their contents in issues, logs or deployment artifacts.
 
-### Simplified Comments
-- ✅ Cleaned up verbose docstrings in `wsgi.py`
+## Generated artifacts
 
-## Files Kept (Essential)
-
-### Core Application
-- `app.py` - Main Flask application
-- `auth.py` - Authentication logic
-- `models.py` - Data models
-- `config.py` - Configuration
-- `wsgi.py` - Production WSGI entry point
-
-### Setup Scripts
-- `setup_admin.py` - Admin account setup
-- `create_default_admin.py` - Quick admin creation
-- `start_production.py` - Cross-platform production script
-- `start_production.ps1` - Windows PowerShell production script
-
-### Documentation
-- `README_SETUP.md` - Setup instructions
-- `PRODUCTION_QUICKSTART.md` - Quick production guide
-- `DEPLOYMENT.md` - Complete deployment guide
-- `requirements.txt` - Python dependencies
-
-### Static Files
-- `static/` - CSS, JavaScript, QR codes
-- `templates/` - HTML templates
-- `data/` - Excel data files
-- `uploads/` - Student photos
-- `logs/` - Application logs
-
-## Result
-
-The codebase is now clean and production-ready with:
-- ✅ No unnecessary test files
-- ✅ No redundant documentation
-- ✅ No unused imports
-- ✅ Minimal, focused codebase
-- ✅ All essential files preserved
+New runtime QR images, uploaded photos, databases, logs, backups, `.env` files and Python caches are excluded from Docker build context and ignored for future Git additions. Existing historical Git blobs are not erased by ignore rules.
 
