@@ -30,7 +30,7 @@ from student_auth import validate_password, hash_password, verify_password
 from database import get_db, init_database
 import re
 from urllib.parse import urlsplit
-from security import safe_archive_member
+from security import safe_archive_member, build_public_url
 from storage import get_storage
 import logging
 import smtplib
@@ -1021,7 +1021,7 @@ def student_register():
     registered_email = (student.get("email") or "").strip().lower()
     if not registered_email or registered_email != email or student.get("name", "").strip().casefold() != name.casefold():
         return jsonify({"status": "error", "message": "The details do not match the student record. Contact your administrator."}), 400
-    if not (config.SMTP_HOST and config.SMTP_FROM):
+    if not (config.SMTP_HOST and config.SMTP_FROM and config.PUBLIC_BASE_URL):
         return jsonify({"status": "error", "message": "Student email verification is not configured. Contact your administrator."}), 503
 
     activation_token = serializer.dumps({
@@ -1029,10 +1029,10 @@ def student_register():
         "email": registered_email,
         "name": student.get("name", ""),
     })
-    activation_url = url_for(
-        "main.student_register", token=activation_token, _external=True,
-        **({"_scheme": "https"} if config.IS_PRODUCTION else {}),
-    )
+    activation_path = url_for("main.student_register", token=activation_token)
+    activation_url = build_public_url(config.PUBLIC_BASE_URL, activation_path)
+    if not activation_url:
+        return jsonify({"status": "error", "message": "Account activation email is not configured. Contact your administrator."}), 503
     message = EmailMessage()
     message["Subject"] = "Activate your MarkSmart student account"
     message["From"] = config.SMTP_FROM
