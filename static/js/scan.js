@@ -607,22 +607,25 @@ async function captureAndSubmit() {
     canvasElement.height = videoElement.videoHeight;
     context.drawImage(videoElement, 0, 0);
     
-    // Get location
+    // Location is required by the attendance policy; fail closed if unavailable.
     let latitude = null;
     let longitude = null;
-    
-    if (navigator.geolocation) {
-        try {
-            const position = await new Promise((resolve, reject) => {
-                navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 5000 });
-            });
-            latitude = position.coords.latitude;
-            longitude = position.coords.longitude;
-        } catch (error) {
-            console.warn('Geolocation error:', error);
-        }
+    if (!navigator.geolocation) {
+        showError('Location services are required to mark attendance.');
+        captureBtn.disabled = false;
+        return;
     }
-    
+    try {
+        const position = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+        });
+        latitude = position.coords.latitude;
+        longitude = position.coords.longitude;
+    } catch (error) {
+        showError('Location permission is required to mark attendance. Please enable location and retry.');
+        captureBtn.disabled = false;
+        return;
+    }
     // Convert canvas to blob
     canvasElement.toBlob(async (blob) => {
         const formData = new FormData();
