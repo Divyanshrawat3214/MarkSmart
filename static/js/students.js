@@ -137,6 +137,11 @@ async function editStudent(enrollNo) {
                                         <input type="text" class="form-control" name="class" value="${student.class || ''}" required>
                                     </div>
                                     <div class="mb-3">
+                                        <label class="form-label">Student Email</label>
+                                        <input type="email" class="form-control" name="email" value="${student.email || ''}">
+                                    </div>
+
+                                    <div class="mb-3">
                                         <label class="form-label">Photo (leave empty to keep current)</label>
                                         <input type="file" class="form-control" name="photo" accept="image/*">
                                     </div>
