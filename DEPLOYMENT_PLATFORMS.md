@@ -148,7 +148,7 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and
 
 - Set `BACKUP_DIR` to a persistent, access-controlled location.
 - Run `python backup_database.py` on a schedule. SQLite uses the online backup API; PostgreSQL requires `pg_dump` installed in PATH. Local or S3 media is included in the archive.
-- Backups contain student records and biometric material. `backup_database.py` writes an unencrypted ZIP archive; only store it on an encrypted volume or encrypt it with a managed KMS before off-site storage. Restrict access and test restores periodically.
+- Backups contain student records and biometric material. `backup_database.py` writes an atomic ZIP archive with restrictive POSIX permissions, but the contents are unencrypted; only store it on an encrypted volume or encrypt it with a managed KMS before off-site storage. Restrict access and test restores periodically.
 
 SQLite restore: stop the application, preserve a copy of the current database/media, extract the backup into a separate staging directory, verify the restored `marksmart.db` with SQLite integrity checks, then replace `DATA_DIR/marksmart.db` and restore media into the configured storage backend. Restart and verify student counts, face matching and attendance reads before reopening writes. Never restore over the only copy of production data.
 
