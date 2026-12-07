@@ -476,7 +476,7 @@ def verify_attendance():
         date_str = now.strftime('%Y-%m-%d')
         time_str = now.strftime('%H:%M:%S')
         
-        AttendanceModel.add(
+        attendance_saved, attendance_message = AttendanceModel.add(
             enroll_no=match_enroll,
             name=match_name,
             date=date_str,
@@ -485,6 +485,10 @@ def verify_attendance():
             longitude=longitude,
             liveness_score=liveness_score
         )
+        if not attendance_saved:
+            if attendance_message == 'Attendance already marked for this student today':
+                return jsonify({'status': 'warning', 'message': f'Attendance already marked for {match_name} today', 'student_name': match_name}), 200
+            return jsonify({'status': 'error', 'message': 'Failed to save attendance'}), 500
     except Exception as e:
         app.logger.error("%s: %s", "Error adding attendance", type(e).__name__, exc_info=not config.IS_PRODUCTION)
         return jsonify({'status': 'error', 'message': 'Failed to save attendance'}), 500
