@@ -83,7 +83,7 @@ A Docker Space can run the image for a demonstration. Use external managed persi
 
 ## Vercel
 
-Do not deploy the current complete repository as a Vercel project. Vercel Functions have package size, request payload and execution-duration limits; current native face-recognition dependencies, biometric processing and local persistent-state assumptions make this an unsuitable runtime. A separately built static frontend could be hosted there after backend/storage separation.
+Do not deploy the current complete repository as a Vercel project. Vercel Python Functions have a 500 MB uncompressed bundle limit and a 4.5 MB request/response payload limit; the app currently accepts up to 8 MB and depends on native dlib/OpenCV face processing. Its persistent SQLite/local media assumptions also do not fit serverless execution. A separately built static frontend could be hosted there after backend/storage separation.
 
 ## Outstanding production work
 
@@ -152,3 +152,20 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, and
 ## Configuration checklist
 
 Required in production: `APP_ENV=production`, stable independent `SECRET_KEY` and `JWT_SECRET_KEY`, `ADMIN_USERNAMES`, and either a persistent local volume or external database/object storage. Configure SMTP for password resets and Redis for multi-instance rate limiting.
+
+### Migrating existing local media to S3-compatible storage
+
+1. Back up the database and local media first.
+2. Configure `STORAGE_BACKEND=s3` and all required S3 settings.
+3. Run `python migrate_media_to_s3.py` while the current local files are still available.
+4. Confirm the script's counts and verify student photos and QR images through the application.
+5. Only then switch traffic to the object-storage deployment. The script preserves local source files and does not change stored filenames or delete anything.
+
+### Platform-specific operational caveats
+
+- **Koyeb:** Its current volume documentation labels volumes public preview/testing-only. Local SSD is ephemeral; a volume is region-bound, currently restricted to Washington DC and Frankfurt, 1–10 GB, and scale-one. Use managed PostgreSQL and object storage for critical production records.
+- **Render:** Persistent disks are supported on paid web services, not Free web services. Free web services spin down after inactivity and lose local files on restart/redeploy. Free web services also block outbound SMTP on ports 25, 465 and 587, which prevents this SMTP-based password-reset flow on that plan.
+- **Railway:** Volumes mount at the configured absolute path at runtime, not during image build. Our `/data` configuration is independent of the `/app` working directory.
+- **Fly.io:** A volume attaches to one Machine and is not shared or replicated. Daily snapshots are useful but do not replace application-level backups. Keep one Machine with SQLite, or use PostgreSQL for multi-Machine deployments.
+- **Vercel:** Python functions can be used for a future separate API/frontend, but current image uploads can exceed Vercel's 4.5 MB function payload limit and the native face-recognition stack is a poor serverless fit.
+- **Hugging Face Spaces:** Treat as a demonstration environment. Free hardware sleeps when idle; use external persistent storage and private visibility for any non-sensitive demo. Do not store real student biometric records on ephemeral disk.
