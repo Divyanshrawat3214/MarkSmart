@@ -33,6 +33,9 @@ from urllib.parse import urlsplit
 from security import safe_archive_member
 from storage import get_storage
 import logging
+import smtplib
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -911,66 +914,100 @@ def feedback():
     return render_template('feedback.html')
 
 @main_bp.route('/student/register', methods=['GET', 'POST'])
+@limiter.limit("5 per hour")
 def student_register():
-    """Student self-registration"""
-    if request.method == 'POST':
+    """Activate only pre-provisioned student accounts after email ownership verification."""
+    serializer = URLSafeTimedSerializer(config.SECRET_KEY, salt="marksmart-student-activation")
+    token = request.args.get("token") or request.form.get("token", "")
+
+    if request.method == "GET":
+        if token:
+            try:
+                payload = serializer.loads(token, max_age=900)
+                student = StudentModel.get_by_enroll(payload.get("enroll_no", ""))
+                if (not student or student.get("password_hash")
+                    or student.get("email", "").lower() != payload.get("email")
+                    or student.get("name", "").casefold() != payload.get("name", "").casefold()):
+                    raise BadSignature("Student activation no longer valid")
+                return render_template("student_register.html", show_password_form=True, registration_token=token)
+            except (BadSignature, SignatureExpired, AttributeError):
+                return render_template("student_register.html", registration_error="Activation link is invalid or expired.")
+        return render_template("student_register.html", show_password_form=False)
+
+    if token:
         try:
-            enroll_no = request.form.get('enroll_no', '').strip()
-            name = request.form.get('name', '').strip()
-            password = request.form.get('password', '')
-            confirm_password = request.form.get('confirm_password', '')
-            email = request.form.get('email', '').strip().lower()
-            class_name = request.form.get('class', '').strip()
-            
-            if not enroll_no or not name or not password: 
-                return jsonify({'status': 'error', 'message': 'Missing required fields'}), 400
-            
-            if password != confirm_password:
-                return jsonify({'status': 'error', 'message': 'Passwords do not match'}), 400
-            
-            is_valid, error_msg = validate_password(password)
-            if not is_valid:
-                return jsonify({'status': 'error', 'message': error_msg}), 400
-            
-            existing_student = StudentModel.get_by_enroll(enroll_no)
-            if existing_student:
-                if existing_student.get('password_hash'):
-                    return jsonify({'status': 'error', 'message': 'Already registered'}), 400
-                else:
-                    password_hash = hash_password(password)
-                    success, message = StudentModel.update(enroll_no, name=name, class_name=class_name or None)
-                    if success:
-                        with get_db() as conn:
-                            cursor = conn.cursor()
-                            cursor.execute('UPDATE students SET password_hash = ?, email = ? WHERE enroll_no = ?',
-                                         (password_hash, email if email else None, enroll_no))
-                            conn.commit()
-                        app.logger.info(f"Student registered: {enroll_no}")
-                        return jsonify({'status': 'success', 'message': 'Registration successful'})
-                    return jsonify({'status': 'error', 'message': message}), 400
-            
-            password_hash = hash_password(password)
-            success, message = StudentModel.add(
-                enroll_no=enroll_no,
-                name=name,
-                class_name=class_name,
-                photo_filename='',
-                face_embedding=None,
-                password_hash=password_hash,
-                email=email if email else None,
-                metadata=''
+            payload = serializer.loads(token, max_age=900)
+        except (BadSignature, SignatureExpired):
+            return jsonify({"status": "error", "message": "Activation link is invalid or expired. Request a new one."}), 400
+        enroll_no = payload.get("enroll_no", "")
+        student = StudentModel.get_by_enroll(enroll_no)
+        if (not student or student.get("password_hash")
+            or student.get("email", "").lower() != payload.get("email")
+            or student.get("name", "").casefold() != payload.get("name", "").casefold()):
+            return jsonify({"status": "error", "message": "Student activation is no longer available."}), 400
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        if password != confirm_password:
+            return jsonify({"status": "error", "message": "Passwords do not match."}), 400
+        is_valid, error_msg = validate_password(password)
+        if not is_valid:
+            return jsonify({"status": "error", "message": error_msg}), 400
+        password_hash = hash_password(password)
+        with get_db() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE students SET password_hash = ? WHERE enroll_no = ? AND password_hash IS NULL",
+                (password_hash, enroll_no),
             )
-            
-            if success:
-                app.logger.info(f"Student registered: {enroll_no}")
-                return jsonify({'status': 'success', 'message': 'Registration successful'})
-            else:
-                return jsonify({'status': 'error', 'message': message}), 400
-        except Exception as e:
-            app.logger.error(f"Error during registration: {str(e)}")
-            return jsonify({'status': 'error', 'message': 'Registration failed'}), 500
-    
-    return render_template('student_register.html')
+            if cursor.rowcount != 1:
+                return jsonify({"status": "error", "message": "Student account has already been activated."}), 409
+        app.logger.info("Student account activated")
+        return jsonify({"status": "success", "message": "Registration complete. You can now sign in."})
+
+    enroll_no = request.form.get("enroll_no", "").strip()
+    name = request.form.get("name", "").strip()
+    email = request.form.get("email", "").strip().lower()
+    if not enroll_no or not name or not email:
+        return jsonify({"status": "error", "message": "Enrollment number, registered name and email are required."}), 400
+
+    student = StudentModel.get_by_enroll(enroll_no)
+    if not student or student.get("password_hash"):
+        return jsonify({"status": "error", "message": "A matching unactivated student record was not found. Contact your administrator."}), 400
+    registered_email = (student.get("email") or "").strip().lower()
+    if not registered_email or registered_email != email or student.get("name", "").strip().casefold() != name.casefold():
+        return jsonify({"status": "error", "message": "The details do not match the student record. Contact your administrator."}), 400
+    if not (config.SMTP_HOST and config.SMTP_FROM):
+        return jsonify({"status": "error", "message": "Student email verification is not configured. Contact your administrator."}), 503
+
+    activation_token = serializer.dumps({
+        "enroll_no": enroll_no,
+        "email": registered_email,
+        "name": student.get("name", ""),
+    })
+    activation_url = url_for(
+        "main.student_register", token=activation_token, _external=True,
+        **({"_scheme": "https"} if config.IS_PRODUCTION else {}),
+    )
+    message = EmailMessage()
+    message["Subject"] = "Activate your MarkSmart student account"
+    message["From"] = config.SMTP_FROM
+    message["To"] = registered_email
+    message.set_content(
+        "A MarkSmart student account activation was requested.\n\n"
+        f"Open this link within 15 minutes:\n{activation_url}\n\n"
+        "If you did not request this, ignore this email."
+    )
+    try:
+        with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=15) as server:
+            if config.SMTP_USE_TLS:
+                server.starttls()
+            if config.SMTP_USERNAME:
+                server.login(config.SMTP_USERNAME, config.SMTP_PASSWORD)
+            server.send_message(message)
+    except Exception as exc:
+        app.logger.error("Student activation email delivery failed: %s", type(exc).__name__)
+        return jsonify({"status": "error", "message": "Unable to send verification email. Try again later."}), 503
+    return jsonify({"status": "success", "message": "A verification link has been sent to the email registered by your administrator."})
 
 @main_bp.route('/student/login', methods=['GET', 'POST'])
 def student_login():
