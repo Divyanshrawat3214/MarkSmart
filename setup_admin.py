@@ -5,6 +5,7 @@ Run this script once to initialize the admin system.
 import bcrypt
 import getpass
 from models import UserModel
+from database import init_database
 
 def create_admin():
     print("=" * 50)
