@@ -1,0 +1,24 @@
+app = "marksmart"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  APP_ENV = "production"
+  DATA_DIR = "/data"
+  UPLOADS_DIR = "/data/uploads"
+  QR_DIR = "/data/qr_codes"
+  FACES_DIR = "/data/faces"
+  WEB_CONCURRENCY = "1"
+
+[http_service]
+  internal_port = 5000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[mounts]]
+  source = "marksmart_data"
+  destination = "/data"
