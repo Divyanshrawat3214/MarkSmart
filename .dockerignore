@@ -34,3 +34,5 @@ static/qr_codes/*
 !static/qr_codes/.gitkeep
 data/*.db
 data/*.db-*
+
+data/*.xlsx
