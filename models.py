@@ -388,7 +388,7 @@ class AttendanceModel:
             logger.error("%s: %s", "Error fetching attendance for date {date_str}", type(e).__name__)
             return []
     
-        @staticmethod
+    @staticmethod
     def get_today() -> List[Dict[str, Any]]:
         """Get today's attendance records."""
         today = datetime.now().strftime('%Y-%m-%d')
@@ -495,8 +495,12 @@ class AttendanceModel:
                         params.append(str(filters['enroll_no']).strip())
                 
                 query += ' ORDER BY date DESC, time DESC'
-                df = pd.read_sql_query(query, conn, params=params)
-                logger.info(f"Exported {len(df)} attendance records")
+                cursor = conn.cursor()
+                cursor.execute(query, params)
+                columns = [item[0] for item in cursor.description]
+                rows = [dict(row) for row in cursor.fetchall()]
+                df = pd.DataFrame(rows, columns=columns)
+                logger.info("Exported %s attendance records", len(df))
                 return df
                 
         except Exception as e:
