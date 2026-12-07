@@ -289,16 +289,15 @@ def generate_qr():
 
 @app.route('/scan')
 def scan():
-    """Scan page - verify token and show camera (public route)"""
+    """Render scanner UI; new QR tokens are carried in the URL fragment, not request logs."""
+    # Keep query-token support temporarily for old QR codes, but new codes use #token=.
     token = request.args.get('token')
-    if not token:
-        return render_template('scan.html', error='No token provided. Please scan the QR code.', token=None)
-    
-    payload = verify_qr_token(token)
-    if not payload: 
-        return render_template('scan.html', error='Invalid or expired token. Please scan a fresh QR code.', token=None)
-    
-    return render_template('scan.html', token=token, date=payload.get('date'))
+    if token:
+        payload = verify_qr_token(token)
+        if not payload:
+            return render_template('scan.html', error='Invalid or expired token. Please scan a fresh QR code.', token=None)
+        return render_template('scan.html', token=token, date=payload.get('date'))
+    return render_template('scan.html', token=None, date=None)
 
 @app.route('/api/attendance/verify', methods=['POST'])
 @csrf.exempt
