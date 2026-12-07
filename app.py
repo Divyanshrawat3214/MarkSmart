@@ -664,7 +664,10 @@ def bulk_upload_students():
                 os.makedirs(staged_photos, exist_ok=True)
                 try:
                     with zipfile.ZipFile(zip_path, 'r') as archive:
-                        members = [info for info in archive.infolist() if not info.is_dir()]
+                        archive_members = archive.infolist()
+                        if len(archive_members) > 5000:
+                            raise ValueError('ZIP contains too many entries')
+                        members = [info for info in archive_members if not info.is_dir()]
                         if len(members) > 5000:
                             raise ValueError('ZIP contains too many files')
                         total_size = 0
@@ -1353,6 +1356,12 @@ def chatbot_student_summary():
 # Register blueprint
 app.register_blueprint(main_bp)
 
+# Apply shared authentication throttles after both blueprints are registered.
+for _endpoint in ('auth.login', 'auth.forgot_password', 'main.student_login', 'main.student_register'):
+    _view = app.view_functions.get(_endpoint)
+    if _view is not None:
+        app.view_functions[_endpoint] = limiter.limit('5 per minute')(_view)
+
 # Serve uploaded files
 @app.route('/qr/<filename>')
 @admin_required
@@ -1379,18 +1388,21 @@ def qr_image(filename):
 @app.route('/uploads/<filename>')
 @login_required
 def uploaded_file(filename):
-    """Serve uploaded photos"""
+    """Serve a student photo only to an allowlisted admin or its owning student."""
     try:
         if not filename or secure_filename(filename) != filename or filename in ('.', '..'):
             return jsonify({'status': 'error', 'message': 'Not found'}), 404
+        is_admin = (hasattr(current_user, 'username') and current_user.username.lower() in getattr(config, 'ADMIN_USERNAMES', []))
+        if not is_admin:
+            if getattr(current_user, 'user_type', None) != 'student':
+                return jsonify({'status': 'error', 'message': 'Forbidden'}), 403
+            owner = StudentModel.get_by_enroll(current_user.enroll_no)
+            if not owner or owner.get('photo_filename') != filename:
+                return jsonify({'status': 'error', 'message': 'Not found'}), 404
         storage = get_storage()
         if storage.is_remote:
             import mimetypes
-            response = send_file(
-                io.BytesIO(storage.read_upload(filename)),
-                mimetype=mimetypes.guess_type(filename)[0] or 'application/octet-stream',
-                max_age=0,
-            )
+            response = send_file(io.BytesIO(storage.read_upload(filename)), mimetype=mimetypes.guess_type(filename)[0] or 'application/octet-stream', max_age=0)
         else:
             uploads_dir = os.path.realpath(config.UPLOADS_DIR)
             file_path = os.path.realpath(os.path.join(uploads_dir, filename))
@@ -1400,11 +1412,12 @@ def uploaded_file(filename):
         response.headers['Cache-Control'] = 'private, no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         return response
-    except Exception as e: 
-        app.logger.error("%s: %s", "Error serving file", type(e).__name__, exc_info=not config.IS_PRODUCTION)
+    except Exception as e:
+        app.logger.error('Student photo retrieval failed: %s', type(e).__name__)
         return jsonify({'status': 'error', 'message': 'Not found'}), 404
 
 # Routes
+
 @app.route('/')
 def index():
     """Root endpoint"""
