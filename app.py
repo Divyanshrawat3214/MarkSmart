@@ -224,10 +224,10 @@ def verify_qr_token(token):
         )
         return payload
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError) as e:
-        app.logger.debug(f"Token verification failed: {str(e)}")
+        app.logger.debug("QR token validation rejected a token")
         return None
     except Exception as e:
-        app.logger.error(f"Error verifying token: {str(e)}")
+        app.logger.error("QR token validation failed: %s", type(e).__name__)
         return None
 
 @main_bp.route('/dashboard')
@@ -449,7 +449,7 @@ def verify_attendance():
     
     match_enroll = best_match_enroll
     match_name = best_match_name
-    app.logger.info(f"Face matched: {match_name} ({match_enroll})")
+    app.logger.info("Face verification matched an enrolled student")
     
     try:
         today = datetime.datetime.now().strftime('%Y-%m-%d')
@@ -1022,7 +1022,7 @@ def student_login():
             
             student = StudentModel.get_by_enroll(enroll_no)
             if not student:
-                app.logger.warning(f"Login attempt for non-existent: {enroll_no}")
+                app.logger.warning("Student login rejected: account not found")
                 return jsonify({'status': 'error', 'message': 'Invalid credentials'}), 401
             
             password_hash = student.get('password_hash')
@@ -1030,12 +1030,12 @@ def student_login():
                 return jsonify({'status': 'error', 'message': 'Account not activated'}), 401
             
             if not verify_password(password, password_hash):
-                app.logger.warning(f"Failed login for: {enroll_no}")
+                app.logger.warning("Student login rejected: invalid credentials")
                 return jsonify({'status': 'error', 'message': 'Invalid credentials'}), 401
             
             student_user = StudentUser(enroll_no)
             flask_login_user(student_user, remember=True)
-            app.logger.info(f"Student logged in: {enroll_no}")
+            app.logger.info("Student login successful")
             # FIX 2: Removed space after main.
             return jsonify({'status': 'success', 'message': 'Login successful', 'redirect': url_for('main.student_dashboard')})
         except Exception as e: 
@@ -1188,7 +1188,7 @@ def unified_auth_api():
                             (password_hash, email, str(enroll_no)),
                         )
                         conn.commit()
-                    app.logger.info(f"Student registered: {enroll_no}")
+                    app.logger.info("Student account activation completed")
                     return jsonify({"status": "success", "message": "Registration successful"})
 
                 password_hash = hash_password(password)
@@ -1203,14 +1203,14 @@ def unified_auth_api():
                     metadata="",
                 )
                 if success:
-                    app.logger.info(f"Student registered: {enroll_no}")
+                    app.logger.info("Student account activation completed")
                     return jsonify({"status": "success", "message": "Registration successful"})
                 return jsonify({"status": "error", "message": message}), 400
 
             # Login
             student = StudentModel.get_by_enroll(enroll_no)
             if not student: 
-                app.logger.warning(f"Login for non-existent: {enroll_no}")
+                app.logger.warning("Student login rejected: account not found")
                 return jsonify({"status": "error", "message": "Invalid credentials"}), 401
 
             password_hash = student.get("password_hash")
@@ -1218,12 +1218,12 @@ def unified_auth_api():
                 return jsonify({"status": "error", "message": "Not activated"}), 401
 
             if not verify_password(password, password_hash):
-                app.logger.warning(f"Failed login: {enroll_no}")
+                app.logger.warning("Student login rejected: invalid credentials")
                 return jsonify({"status": "error", "message": "Invalid credentials"}), 401
 
             student_user = StudentUser(enroll_no)
             flask_login_user(student_user, remember=True)
-            app.logger.info(f"Student logged in: {enroll_no}")
+            app.logger.info("Student login successful")
             # FIX 4: Removed space after main.
             return jsonify(
                 {"status": "success", "message": "Login successful", "redirect": url_for("main.student_dashboard")}
@@ -1250,7 +1250,7 @@ def unified_auth_api():
             password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
             success, message = UserModel.add(email, username, password_hash)
             if success:
-                app.logger.info(f"Admin registered: {username}")
+                app.logger.info("Administrator account registered")
                 return jsonify({"status": "success", "message": "Registration successful"})
             return jsonify({"status": "error", "message": message}), 400
 
@@ -1262,19 +1262,19 @@ def unified_auth_api():
                 if bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8")):
                     user_obj = User(username)
                     flask_login_user(user_obj, remember=True)
-                    app.logger.info(f"Admin logged in: {username}")
+                    app.logger.info("Administrator login successful")
                     # FIX 5: Removed space after main.
                     return jsonify(
                         {"status": "success", "message": "Login successful", "redirect": url_for("main.dashboard")}
                     )
                 else:
-                    app.logger.warning(f"Failed admin login: {username}")
+                    app.logger.warning("Administrator login rejected: invalid credentials")
                     return jsonify({"status": "error", "message": "Invalid credentials"}), 401
             except Exception as e:
                 app.logger.error(f"Error checking password: {str(e)}", exc_info=True)
                 return jsonify({"status": "error", "message": "Auth error"}), 500
 
-        app.logger.warning(f"Login for non-existent admin: {username}")
+        app.logger.warning("Administrator login rejected: account not found")
         return jsonify({"status": "error", "message": "Invalid credentials"}), 401
     except Exception as e:
         app.logger.error(f"Error in auth: {str(e)}", exc_info=True)
@@ -1302,7 +1302,7 @@ def chatbot_student_summary():
         if not query:
             return jsonify({'status': 'error', 'message': 'Query required'}), 400
         
-        app.logger.info(f"Chatbot query from '{current_user.username}': {query}")
+        app.logger.info("Administrator chatbot request received")
         
         student = get_student_by_enroll_or_name(query)
         if not student:
@@ -1316,7 +1316,7 @@ def chatbot_student_summary():
         
         summary = generate_gemini_summary(stats)
         
-        app.logger.info(f"Summary for {enroll_no} generated")
+        app.logger.info("Student attendance summary generated")
         
         return jsonify({
             'status': 'success',
