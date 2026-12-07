@@ -30,6 +30,7 @@ from student_auth import validate_password, hash_password, verify_password
 from database import get_db, init_database
 import re
 from urllib.parse import urlsplit
+from security import safe_archive_member
 import logging
 
 # Configure logging
@@ -659,9 +660,7 @@ def bulk_upload_students():
                         for info in members:
                             raw_name = info.filename.replace('\\\\', '/')
                             normalized = posixpath.normpath(raw_name)
-                            mode = (info.external_attr >> 16) & 0xFFFF
-                            if (raw_name.startswith('/') or normalized in ('.', '..') or normalized.startswith('../')
-                                or ':' in normalized or stat.S_ISLNK(mode)):
+                            if not safe_archive_member(info) or normalized in ('.', '..'):
                                 raise ValueError('ZIP contains an unsafe file path')
                             if not normalized.lower().endswith(('.jpg', '.jpeg', '.png')):
                                 continue
