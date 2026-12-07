@@ -4,6 +4,10 @@ from flask_login import LoginManager, UserMixin, login_user, logout_user, login_
 from werkzeug.security import check_password_hash
 from security import safe_redirect_target
 import bcrypt
+import smtplib
+from email.message import EmailMessage
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+import config
 from models import UserModel
 
 # Export login_required for use in app.py
@@ -217,46 +221,71 @@ def register():
 
 @auth_bp.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
-    """Forgot password - reset password by email"""
-    if request.method == 'POST':
-        email = request.form.get('email', '').strip().lower()
-        new_password = request.form.get('new_password', '')
-        confirm_password = request.form.get('confirm_password', '')
-        
-        if not email:
-            flash('Please enter your email address.', 'error')
-            return render_template('forgot_password.html')
-        
-        # Check if email exists
-        user = UserModel.get_by_email(email)
-        if not user:
-            flash('Email not found. Please check your email or register a new account.', 'error')
-            return render_template('forgot_password.html')
-        
-        # If new password provided, update it
-        if new_password:
-            if new_password != confirm_password:
-                flash('Passwords do not match.', 'error')
-                return render_template('forgot_password.html', email=email)
-            
-            if len(new_password) < 6:
-                flash('Password must be at least 6 characters long.', 'error')
-                return render_template('forgot_password.html', email=email)
-            
-            # Update password
-            password_hash = bcrypt.hashpw(new_password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-            success, message = UserModel.update_password(email, password_hash)
-            
-            if success:
-                flash('Password reset successful! Please login with your new password.', 'success')
-                return redirect(url_for('auth.login'))
-            else:
-                flash(f'Password reset failed: {message}', 'error')
-        else:
-            # Show password reset form
-            return render_template('forgot_password.html', email=email, show_reset=True)
-    
-    return render_template('forgot_password.html')
+    """Password reset using a signed, expiring token delivered by email."""
+    serializer = URLSafeTimedSerializer(config.SECRET_KEY, salt="marksmart-password-reset")
+    token = request.args.get("token") or request.form.get("token", "")
+
+    if token:
+        try:
+            email = serializer.loads(token, max_age=1800)
+        except (BadSignature, SignatureExpired):
+            flash("This password reset link is invalid or has expired. Request a new one.", "error")
+            return render_template("forgot_password.html", show_reset=False)
+        if request.method == "GET":
+            return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        if len(new_password) < 12:
+            flash("Use a password with at least 12 characters.", "error")
+            return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
+        if new_password != confirm_password:
+            flash("Passwords do not match.", "error")
+            return render_template("forgot_password.html", show_reset=True, email=email, reset_token=token)
+        if not UserModel.get_by_email(email):
+            flash("This reset link is no longer valid. Request a new one.", "error")
+            return render_template("forgot_password.html", show_reset=False)
+        password_hash = bcrypt.hashpw(new_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        success, _message = UserModel.update_password(email, password_hash)
+        if success:
+            flash("Password reset successful. Please sign in with your new password.", "success")
+            return redirect(url_for("auth.login"))
+        flash("Unable to reset the password. Please request a new link.", "error")
+        return render_template("forgot_password.html", show_reset=False)
+
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        # Do not reveal whether an account exists.
+        generic_message = "If the account exists and email delivery is configured, a reset link will be sent."
+        user = UserModel.get_by_email(email) if email else None
+        mail_ready = bool(config.SMTP_HOST and config.SMTP_FROM)
+        if user and mail_ready:
+            reset_token = serializer.dumps(email)
+            reset_url = url_for("auth.forgot_password", token=reset_token, _external=True,
+                                _scheme="https" if config.IS_PRODUCTION else None)
+            message = EmailMessage()
+            message["Subject"] = "MarkSmart password reset"
+            message["From"] = config.SMTP_FROM
+            message["To"] = email
+            message.set_content(
+                "A password reset was requested for your MarkSmart account.\n\n"
+                f"Open this link within 30 minutes:\n{reset_url}\n\n"
+                "If you did not request this, ignore this email."
+            )
+            try:
+                with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=15) as server:
+                    if config.SMTP_USE_TLS:
+                        server.starttls()
+                    if config.SMTP_USERNAME:
+                        server.login(config.SMTP_USERNAME, config.SMTP_PASSWORD)
+                    server.send_message(message)
+            except Exception as exc:
+                current_app.logger.error("Password reset email delivery failed: %s", type(exc).__name__)
+        elif user and not mail_ready:
+            current_app.logger.error("Password reset requested but SMTP is not configured")
+        flash(generic_message, "info")
+        return redirect(url_for("auth.forgot_password"))
+
+    return render_template("forgot_password.html", show_reset=False)
 
 def init_auth(app):
     """Initialize authentication with Flask app"""
