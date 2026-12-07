@@ -28,7 +28,7 @@ def compute_face_embedding(image_path: str) -> Optional[np.ndarray]:
     """
     try:
         if not os.path.exists(image_path):
-            logger.warning(f"Image file not found:  {image_path}")
+            logger.warning("Face image file not found")
             return None
             
         image = face_recognition.load_image_file(image_path)
@@ -37,11 +37,11 @@ def compute_face_embedding(image_path: str) -> Optional[np.ndarray]:
         if len(encodings) > 0:
             return encodings[0]
         
-        logger.warning(f"No face detected in image: {image_path}")
+        logger.warning("No face detected in submitted image")
         return None
         
     except Exception as e:
-        logger.error(f"Error computing face embedding from {image_path}: {str(e)}", exc_info=True)
+        logger.error("Face embedding computation failed: %s", type(e).__name__)
         return None
 
 
@@ -118,7 +118,7 @@ class StudentModel:
                 return None
                 
         except Exception as e:
-            logger.error(f"Error fetching student {enroll_no}: {str(e)}", exc_info=True)
+            logger.error("Student lookup failed: %s", type(e).__name__)
             return None
     
     @staticmethod
@@ -175,7 +175,7 @@ class StudentModel:
                     str(metadata).strip()
                 ))
                 conn.commit()
-                logger.info(f"Student {enroll_no} added successfully")
+                logger.info("Student record added successfully")
                 return True, "Student added successfully"
                 
         except Exception as e:
@@ -244,7 +244,7 @@ class StudentModel:
                 query = f'UPDATE students SET {", ".join(updates)} WHERE enroll_no = ? '
                 cursor.execute(query, params)
                 conn.commit()
-                logger.info(f"Student {enroll_no} updated successfully")
+                logger.info("Student record updated successfully")
                 return True, "Student updated successfully"
                 
         except Exception as e:
@@ -271,7 +271,7 @@ class StudentModel:
                 
                 if cursor.rowcount > 0:
                     conn. commit()
-                    logger.info(f"Student {enroll_no} deleted successfully")
+                    logger.info("Student record deleted successfully")
                     return True, "Student deleted successfully"
                 else:
                     return False, "Student not found"
@@ -441,7 +441,7 @@ class AttendanceModel:
                     float(liveness_score) if liveness_score is not None else None
                 ))
                 conn.commit()
-                logger.info(f"Attendance record added for {enroll_no} on {date} at {time}")
+                logger.info("Attendance record added successfully")
                 return True, "Attendance record added successfully"
                 
         except ValueError as e:
@@ -555,7 +555,7 @@ class FeedbackModel:
                     (name, message)
                 )
                 conn.commit()
-                logger.info(f"Feedback added from {name}")
+                logger.info("Feedback entry added successfully")
                 return True, "Feedback submitted successfully"
                 
         except Exception as e:
@@ -699,7 +699,7 @@ class UserModel:
                     (email, username, password_hash)
                 )
                 conn.commit()
-                logger.info(f"User {username} registered successfully")
+                logger.info("User account registered successfully")
                 return True, "User registered successfully"
                 
         except Exception as e:
@@ -817,7 +817,7 @@ class UserModel:
                 conn.commit()
                 
                 if cursor.rowcount > 0:
-                    logger.info(f"Username updated from {old_username} to {new_username}")
+                    logger.info("Username updated successfully")
                     return True, "Username updated successfully"
                 else: 
                     return False, "User not found"
