@@ -64,7 +64,7 @@ class StudentModel:
                            password_hash, email, metadata 
                     FROM students
                 ''')
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 return [{
                     'enroll_no': row['enroll_no'],
@@ -103,6 +103,7 @@ class StudentModel:
                 ''', (str(enroll_no).strip(),))
                 
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 if row:
                     return {
                         'enroll_no': row['enroll_no'],
@@ -295,7 +296,7 @@ class StudentModel:
                     FROM students 
                     WHERE face_embedding IS NOT NULL
                 ''')
-                rows = cursor. fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 embeddings = []
                 names = []
@@ -335,7 +336,7 @@ class AttendanceModel:
                     FROM attendance 
                     ORDER BY date DESC, time DESC
                 ''')
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 return [{
                     'enroll_no': row['enroll_no'],
@@ -372,7 +373,7 @@ class AttendanceModel:
                     ORDER BY time DESC
                 ''', (str(date_str).strip(),))
                 
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 return [{
                     'enroll_no': row['enroll_no'],
                     'name': row['name'],
@@ -469,7 +470,7 @@ class AttendanceModel:
                 cursor = conn.cursor()
                 # Get all records ordered
                 cursor.execute('SELECT id FROM attendance ORDER BY date DESC, time DESC')
-                rows = cursor.fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 if index < len(rows):
                     record_id = rows[index]['id']
@@ -577,7 +578,7 @@ class UserModel:
             with get_db() as conn:
                 cursor = conn.cursor()
                 cursor.execute('SELECT email, username, password_hash FROM users')
-                rows = cursor. fetchall()
+                rows = [dict(row) for row in cursor.fetchall()]
                 
                 return [{
                     'email': row['email'],
@@ -610,6 +611,7 @@ class UserModel:
                     (email,)
                 )
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 
                 if row:
                     return {
@@ -644,6 +646,7 @@ class UserModel:
                     (username,)
                 )
                 row = cursor.fetchone()
+                row = dict(row) if row else None
                 
                 if row:
                     return {
