@@ -9,7 +9,8 @@ def check_environment():
     required = ['SECRET_KEY', 'JWT_SECRET_KEY', 'ADMIN_USERNAMES', 'PUBLIC_BASE_URL']
     missing = [name for name in required if not os.environ.get(name)]
     allow_memory = os.environ.get('ALLOW_IN_MEMORY_RATE_LIMITS', 'false').lower() == 'true'
-    if not os.environ.get('RATELIMIT_STORAGE_URI') and not allow_memory:
+    rate_uri = os.environ.get('RATELIMIT_STORAGE_URI', '').strip()
+    if (not rate_uri or rate_uri.startswith('memory://')) and not allow_memory:
         missing.append('RATELIMIT_STORAGE_URI (Redis URL, or explicitly allow memory for one instance)')
     if missing:
         print('Missing required production configuration:')
