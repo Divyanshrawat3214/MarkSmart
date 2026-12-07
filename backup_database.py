@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import config
 from database import get_db_path, is_postgres
+from storage import get_storage
 
 
 def _backup_postgres(destination):
@@ -68,18 +69,14 @@ def backup_database():
         else:
             _backup_sqlite(database_path)
 
+        media_dir = os.path.join(work_dir, "media")
+        get_storage().backup_media(media_dir)
         with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.write(database_path, database_name)
-            for label, source_dir in (
-                ("uploads", config.UPLOADS_DIR),
-                ("qr_codes", config.QR_DIR),
-            ):
-                if os.path.isdir(source_dir):
-                    for root, _, files in os.walk(source_dir):
-                        for filename in files:
-                            path = os.path.join(root, filename)
-                            relative = os.path.relpath(path, source_dir)
-                            archive.write(path, os.path.join(label, relative))
+            for root, _, files in os.walk(media_dir):
+                for filename in files:
+                    path = os.path.join(root, filename)
+                    archive.write(path, os.path.relpath(path, media_dir))
 
     backups = sorted(
         name for name in os.listdir(backup_dir)
