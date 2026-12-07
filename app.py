@@ -1395,6 +1395,7 @@ app.register_blueprint(main_bp)
 
 # Serve uploaded files
 @app.route('/qr/<filename>')
+@admin_required
 def qr_image(filename):
     """Serve short-lived QR images from local or S3-compatible storage."""
     try:
