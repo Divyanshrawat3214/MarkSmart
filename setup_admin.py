@@ -36,6 +36,17 @@ def create_admin():
     if not password:
         print("Error: Password cannot be empty.")
         return
+
+    if len(password) < 12:
+        print("Error: Administrator passwords must contain at least 12 characters.")
+        return
+    if len(password.encode('utf-8')) > 72:
+        print("Error: bcrypt supports a maximum of 72 UTF-8 bytes; choose a shorter password.")
+        return
+    if password.lower() == username.lower():
+        print("Error: Password must not be the same as the username.")
+        return
+
     
     password_confirm = getpass.getpass("Confirm password: ")
     if password != password_confirm:
