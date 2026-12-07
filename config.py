@@ -70,6 +70,7 @@ S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "").strip() or Non
 BACKUP_DIR = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(DATA_DIR, "backups")))
 TRUSTED_ORIGINS = [v.strip().lower() for v in os.environ.get("TRUSTED_ORIGINS", "").split(",") if v.strip()]
 RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
 SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
 SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
