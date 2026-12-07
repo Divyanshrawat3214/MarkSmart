@@ -9,7 +9,9 @@ class RuntimeSmokeTests(unittest.TestCase):
     def setUpClass(cls):
         from app import app
         cls.app = app
-        cls.client = app.test_client()
+
+    def setUp(self):
+        self.client = self.app.test_client()
 
     def test_health_endpoint(self):
         response = self.client.get('/healthz')
