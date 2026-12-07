@@ -29,3 +29,18 @@ def safe_archive_member(info):
     if not normalized.parts or ":" in normalized.parts[0] or stat.S_ISLNK(mode):
         return False
     return True
+
+
+def build_public_url(public_base_url, local_path):
+    """Build an email link from a configured HTTPS origin, never the request Host header."""
+    if not public_base_url or not local_path or not local_path.startswith("/"):
+        return None
+    try:
+        parsed = urlsplit(public_base_url)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        return None
+    if parsed.query or parsed.fragment:
+        return None
+    return public_base_url.rstrip("/") + local_path
