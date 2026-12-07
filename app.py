@@ -309,10 +309,14 @@ def verify_attendance():
         supplied_origin = request.headers.get('Origin') or request.headers.get('Referer', '')
         try:
             parsed_origin = urlsplit(supplied_origin)
-            trusted = {value.rstrip('/').lower() for value in getattr(config, 'TRUSTED_ORIGINS', [])}
-            trusted.add(config.PUBLIC_BASE_URL.rstrip('/').lower())
             normalized_origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}".lower()
-            allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and normalized_origin in trusted
+            if config.IS_PRODUCTION:
+                trusted = {value.rstrip('/').lower() for value in getattr(config, 'TRUSTED_ORIGINS', [])}
+                trusted.add(config.PUBLIC_BASE_URL.rstrip('/').lower())
+                allowed_origin = bool(supplied_origin) and parsed_origin.scheme == 'https' and normalized_origin in trusted
+            else:
+                request_origin = f"{request.scheme}://{request.host}".lower()
+                allowed_origin = bool(supplied_origin) and parsed_origin.scheme in ('http', 'https') and normalized_origin == request_origin
         except (TypeError, ValueError):
             allowed_origin = False
         if not allowed_origin:
