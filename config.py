@@ -67,6 +67,6 @@ S3_REGION = os.environ.get("S3_REGION", "ap-south-1").strip()
 S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "").strip() or None
 S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "").strip() or None
 S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "").strip() or None
-BACKUP_DIR = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(DATA_DIR, "backups"))
+BACKUP_DIR = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(DATA_DIR, "backups")))
 TRUSTED_ORIGINS = [v.strip().lower() for v in os.environ.get("TRUSTED_ORIGINS", "").split(",") if v.strip()]
 RATELIMIT_STORAGE_URI = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
