@@ -399,60 +399,41 @@ class AttendanceModel:
         today = datetime.now().strftime('%Y-%m-%d')
         return AttendanceModel.get_by_date(today)
     
-    @staticmethod
-    def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None, 
+       @staticmethod
+    def add(enroll_no: str, name: str, date: str, time: str, latitude: Optional[str] = None,
             longitude: Optional[str] = None, liveness_score: Optional[float] = None) -> Tuple[bool, str]:
-        """
-        Add attendance record
-        
-        Args: 
-            enroll_no: Student enrollment number
-            name: Student name
-            date: Date in format YYYY-MM-DD
-            time: Time in format HH: MM: SS
-            latitude: Latitude coordinate
-            longitude: Longitude coordinate
-            liveness_score: Liveness detection score
-            
-        Returns:
-            Tuple of (success: bool, message: str)
-        """
+        """Atomically add one attendance record per student per day."""
         try:
             enroll_no = str(enroll_no).strip()
             name = str(name).strip()
             date = str(date).strip()
             time = str(time).strip()
-            
             if not enroll_no or not name or not date or not time:
                 return False, "Enrollment number, name, date, and time are required"
-            
+            score = float(liveness_score) if liveness_score is not None else None
             with get_db() as conn:
                 cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                ''', (
-                    enroll_no,
-                    name,
-                    date,
-                    time,
-                    str(latitude).strip() if latitude is not None else None,
-                    str(longitude).strip() if longitude is not None else None,
-                    float(liveness_score) if liveness_score is not None else None
-                ))
-                conn.commit()
-                logger.info("Attendance record added successfully")
-                return True, "Attendance record added successfully"
-                
-        except ValueError as e:
-            logger.error("%s: %s", "Invalid data type for attendance", type(e).__name__)
-            return False, f"Invalid data format: {str(e)}"
-        except Exception as e:
-            logger.error("%s: %s", "Error adding attendance", type(e).__name__)
-            return False, f"Error adding attendance: {str(e)}"
-    
-    @staticmethod
-    def delete_by_index(index: int) -> Tuple[bool, str]:
+                if is_postgres():
+                    cursor.execute("SELECT pg_advisory_xact_lock(hashtext(?))", (enroll_no + ':' + date,))
+                else:
+                    cursor.execute("BEGIN IMMEDIATE")
+                cursor.execute("SELECT 1 FROM attendance WHERE enroll_no = ? AND date = ? LIMIT 1", (enroll_no, date))
+                if cursor.fetchone():
+                    return False, "Attendance already marked for this student today"
+                cursor.execute(
+                    "INSERT INTO attendance (enroll_no, name, date, time, latitude, longitude, liveness_score) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (enroll_no, name, date, time, str(latitude).strip() if latitude is not None else None,
+                     str(longitude).strip() if longitude is not None else None, score)
+                )
+            logger.info("Attendance record added successfully")
+            return True, "Attendance record added successfully"
+        except (ValueError, TypeError) as exc:
+            logger.warning("Attendance data rejected: %s", type(exc).__name__)
+            return False, "Invalid attendance data"
+        except Exception as exc:
+            logger.error("Attendance insert failed: %s", type(exc).__name__)
+            return False, "Unable to save attendance"
+def delete_by_index(index: int) -> Tuple[bool, str]:
         """
         Delete attendance record by index (ordered by date DESC, time DESC)
         
