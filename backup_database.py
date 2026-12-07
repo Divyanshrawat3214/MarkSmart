@@ -57,9 +57,13 @@ def _backup_sqlite(destination):
 
 def backup_database():
     backup_dir = os.path.abspath(os.environ.get("BACKUP_DIR", os.path.join(config.DATA_DIR, "backups")))
-    os.makedirs(backup_dir, exist_ok=True)
-    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
+    os.makedirs(backup_dir, mode=0o700, exist_ok=True)
+    if os.name == "posix":
+        os.chmod(backup_dir, 0o700)
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
     archive_path = os.path.join(backup_dir, f"marksmart_backup_{timestamp}.zip")
+    temp_fd, temp_archive = tempfile.mkstemp(prefix=".marksmart-backup-", suffix=".tmp", dir=backup_dir)
+    os.close(temp_fd)
 
     with tempfile.TemporaryDirectory(prefix="marksmart-backup-") as work_dir:
         database_name = "marksmart.dump" if is_postgres() else "marksmart.db"
@@ -71,12 +75,18 @@ def backup_database():
 
         media_dir = os.path.join(work_dir, "media")
         get_storage().backup_media(media_dir)
-        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(temp_archive, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.write(database_path, database_name)
             for root, _, files in os.walk(media_dir):
                 for filename in files:
                     path = os.path.join(root, filename)
                     archive.write(path, os.path.relpath(path, media_dir))
+        if os.name == "posix":
+            os.chmod(temp_archive, 0o600)
+        os.replace(temp_archive, archive_path)
+    finally:
+        if os.path.exists(temp_archive):
+            os.remove(temp_archive)
 
     backups = sorted(
         name for name in os.listdir(backup_dir)
