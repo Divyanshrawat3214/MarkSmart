@@ -186,8 +186,8 @@ def register():
             flash('Passwords do not match.', 'error')
             return render_template('register.html')
         
-        if len(password) < 6:
-            flash('Password must be at least 6 characters long.', 'error')
+        if len(password) < 12 or len(password.encode('utf-8')) > 72:
+            flash('Password must be between 12 and 72 UTF-8 bytes.', 'error')
             return render_template('register.html')
         
         # Block default/reserved usernames for security
