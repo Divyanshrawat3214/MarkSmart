@@ -460,6 +460,10 @@ def get_students():
     """Get all students"""
     try:
         students = StudentModel.get_all()
+        # Biometric embeddings and password hashes must never leave the server.
+        for student in students:
+            student.pop('face_embedding', None)
+            student.pop('password_hash', None)
         return jsonify({'status': 'success', 'students': students})
     except Exception as e:
         app.logger.error(f"Error retrieving students: {str(e)}")
