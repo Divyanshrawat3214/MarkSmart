@@ -531,7 +531,7 @@ def add_student():
         
         file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
         random_id = uuid.uuid4().hex
-        filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
+        filename = secure_filename(f"student_{enroll_no[:80]}_{random_id}{file_ext}")
         photo_path = os.path.join(uploads_dir, filename)
         photo.save(photo_path)
         if not validate_image_file(photo_path):
@@ -600,7 +600,7 @@ def edit_student(enroll_no):
             
             file_ext = os.path.splitext(photo.filename)[1] if '.' in photo.filename else '.jpg'
             random_id = uuid.uuid4().hex
-            filename = secure_filename(f"{enroll_no}_{random_id}{file_ext}")
+            filename = secure_filename(f"student_{enroll_no[:80]}_{random_id}{file_ext}")
             photo_path = os.path.join(uploads_dir, filename)
             photo.save(photo_path)
             if not validate_image_file(photo_path):
@@ -772,7 +772,7 @@ def bulk_upload_students():
                     continue
 
                 ext = os.path.splitext(photo_path)[1].lower()
-                final_filename = secure_filename(f'{enroll_no}_{uuid.uuid4().hex}{ext}')
+                final_filename = secure_filename(f'student_{enroll_no[:80]}_{uuid.uuid4().hex}{ext}')
                 final_path = os.path.join(uploads_dir, final_filename)
                 try:
                     shutil.copyfile(photo_path, final_path)
