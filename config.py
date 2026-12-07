@@ -1,6 +1,7 @@
 """Environment-driven configuration for MarkSmart."""
 import os
 import secrets
+from urllib.parse import urlsplit
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 ENV = os.environ.get("APP_ENV", os.environ.get("FLASK_ENV", "development")).lower()
@@ -86,7 +87,17 @@ SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "true").lower() == "true"
 if IS_PRODUCTION:
     if not ADMIN_USERNAMES:
         raise RuntimeError("ADMIN_USERNAMES must contain at least one allowlisted administrator in production")
-    if not PUBLIC_BASE_URL.startswith("https://"):
-        raise RuntimeError("PUBLIC_BASE_URL must be the canonical HTTPS origin in production")
+    try:
+        _public_url = urlsplit(PUBLIC_BASE_URL)
+        _public_port = _public_url.port
+    except ValueError as exc:
+        raise RuntimeError("PUBLIC_BASE_URL must be a valid canonical HTTPS origin") from exc
+    if (
+        _public_url.scheme != "https" or not _public_url.hostname
+        or _public_url.username or _public_url.password
+        or _public_url.path not in ("", "/") or _public_url.query or _public_url.fragment
+        or (_public_port is not None and not 1 <= _public_port <= 65535)
+    ):
+        raise RuntimeError("PUBLIC_BASE_URL must be a valid canonical HTTPS origin without path, credentials, query or fragment")
     if RATELIMIT_STORAGE_URI.startswith("memory://") and not ALLOW_IN_MEMORY_RATE_LIMITS:
         raise RuntimeError("Configure Redis via RATELIMIT_STORAGE_URI in production, or explicitly allow memory storage only for a single-instance deployment")
