@@ -13,7 +13,7 @@ PyJWT==2.10.1
 Werkzeug==3.1.9
 bcrypt==5.1.0
 filelock==4.3.3
-WTForms==3.1.1
+WTForms==3.3.2
 Pillow==13.0.0
 gunicorn==23.0.0
 google-genai==3.7.0
